@@ -618,8 +618,8 @@ def pinn_train_section(work_dir: Path, **overrides: Any) -> dict[str, Any]:
     """Return a pinn: section for a tiny training under work_dir (well under 10 s).
 
     Lleva las claves de prepare_sim, las del stage train, la de physics_check
-    (F4-M4), las de la rejilla de lambdas (F4-M5, rejilla 2x2) y las de
-    safety_check (F4-M6), con una red de 16
+    (F4-M4), las de la rejilla de lambdas (F4-M5, rejilla 2x2), las de
+    safety_check (F4-M6) y las de SHAP y latencia (F4-M7, tamanos minimos), con una red de 16
     neuronas, pocas epocas y el store de MLflow bajo work_dir.
 
     Args:
@@ -666,6 +666,18 @@ def pinn_train_section(work_dir: Path, **overrides: Any) -> dict[str, Any]:
         "safety_score_weight": 0.5,
         "safety_rule_mode": "voted",
         "safety_metrics_path": str(work_dir / "metrics" / "pinn_safety_metrics.json"),
+        "explain_background": 8,
+        "explain_instances": 4,
+        "explain_nsamples": [4, 8],
+        "explain_reference_nsamples": 16,
+        "explain_top_k": 3,
+        "explain_metrics_path": str(work_dir / "metrics" / "pinn_explain.json"),
+        "latency_n_instants": 20,
+        "latency_warmup": 2,
+        "latency_repeats": 2,
+        "latency_threads": [1],
+        "latency_environment": "container",
+        "latency_metrics_path": str(work_dir / "metrics" / "pinn_latency.json"),
     }
     section.update(overrides)
     return section

@@ -477,6 +477,36 @@ pinn:
   grid_seed_repeats: 3
   grid_metrics_path: metrics/pinn_grid.json
 
+  # --- SHAP (F4-M7, fuera de DVC: mide tiempos) ---
+  # python ml/validation/explain.py explica, para explain_instances instantes CRITICAL
+  # de test, la prediccion del sensor con mayor residuo normalizado (escala de los
+  # normales de val, como safety_check) frente a las entradas x(t-1) + contexto con
+  # shap.GradientExplainer sobre un fondo de explain_background normales de train.
+  # Mide el coste por instante para cada explain_nsamples y la estabilidad del top
+  # explain_top_k frente a una referencia con explain_reference_nsamples. Fondo,
+  # instancias y semillas de SHAP salen de seed. Fuera del camino de 50 ms (D4-15).
+  explain_background: 100
+  explain_instances: 50
+  explain_nsamples: [50, 100, 200, 500]
+  explain_reference_nsamples: 2000
+  explain_top_k: 3
+  explain_metrics_path: metrics/pinn_explain.json
+
+  # --- Latencia (F4-M7, criterio 3, fuera de DVC) ---
+  # python ml/validation/latency_benchmark.py mide, instante a instante, el camino
+  # de D4-15 (normalizar + forward + desnormalizar + residuo + score + las 8 reglas
+  # votadas con t-1 + override) sobre latency_n_instants instantes de test, tras
+  # latency_warmup llamadas descartadas, latency_repeats veces por cada numero de
+  # hilos de latency_threads. Decide el p99 (el peor de las repeticiones) con
+  # num_threads hilos. Solo latency_environment = local-cpu cierra el criterio; en
+  # el contenedor se pasa --environment container.
+  latency_n_instants: 10000
+  latency_warmup: 500
+  latency_repeats: 3
+  latency_threads: [1, 4]
+  latency_environment: local-cpu
+  latency_metrics_path: metrics/pinn_latency.json
+
 # -----------------------------------------------------------------------------
 # Serving / inference parameters  (ml/serving/)
 # -----------------------------------------------------------------------------

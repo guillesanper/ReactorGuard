@@ -120,6 +120,45 @@ def _zscore(
     return torch.from_numpy(np.ascontiguousarray(z, dtype=np.float32))
 
 
+def model_inputs(
+    loaded: LoadedModel,
+    frame: pd.DataFrame,
+    roles: Mapping[str, Sequence[str]],
+    target: NDArray[np.int64],
+) -> torch.Tensor:
+    """Return the normalised network input x(t-1) + context for some target instants.
+
+    Args:
+        loaded: Checkpoint cargado (z-score de train).
+        frame: Frame ancho (instantes de cada run consecutivos y en orden).
+        roles: Rol -> tags (contexto de D4-2).
+        target: Posiciones t con t-1 en su run; la entrada es la fila t-1.
+
+    Returns:
+        Tensor float32 (len(target), n_sensors + n_context).
+
+    Raises:
+        ValueError: If the instants of a run are not consecutive and in order.
+    """
+    stats = loaded.stats
+    context = context_features(frame, stats.tags, roles)
+    measured = frame[value_columns(stats.tags)].to_numpy(dtype=np.float64)
+    origin = target - 1
+    return _zscore(
+        np.concatenate([measured[origin], context[origin]], axis=1),
+        stats.input_mean,
+        stats.input_std,
+    )
+
+
+def denormalize(loaded: LoadedModel, z: torch.Tensor) -> NDArray[np.float64]:
+    """Return a network output in engineering units (float64)."""
+    mean = np.asarray(loaded.stats.sensor_mean, dtype=np.float64)
+    std = np.asarray(loaded.stats.sensor_std, dtype=np.float64)
+    out: NDArray[np.float64] = z.double().numpy() * std + mean
+    return out
+
+
 def predict_next(
     loaded: LoadedModel, frame: pd.DataFrame, roles: Mapping[str, Sequence[str]]
 ) -> NDArray[np.float64]:
@@ -138,25 +177,14 @@ def predict_next(
     Raises:
         ValueError: If the instants of a run are not consecutive and in order.
     """
-    stats = loaded.stats
-    tags = stats.tags
-    context = context_features(frame, tags, roles)
-    measured = frame[value_columns(tags)].to_numpy(dtype=np.float64)
+    tags = loaded.stats.tags
     target = np.flatnonzero(~first_of_run(frame))
-    origin = target - 1
     out = np.full((len(frame), len(tags)), np.nan, dtype=np.float64)
     if len(target) == 0:
         return out
-    inputs = _zscore(
-        np.concatenate([measured[origin], context[origin]], axis=1),
-        stats.input_mean,
-        stats.input_std,
-    )
+    inputs = model_inputs(loaded, frame, roles, target)
     with torch.no_grad():
-        z = loaded.model(inputs).double().numpy()
-    mean = np.asarray(stats.sensor_mean, dtype=np.float64)
-    std = np.asarray(stats.sensor_std, dtype=np.float64)
-    out[target] = z * std + mean
+        out[target] = denormalize(loaded, loaded.model(inputs))
     return out
 
 

@@ -531,8 +531,8 @@ ademas espera la tupla del LSTM retirado. No se toca en Fase 4 (D4-16).
 | T7.3 | `ml/models/rules.py`: 6 constraints del TDD | Completado (F4-M6): adaptador sobre `physics_constraints` (7 reglas, votadas y por canal) + regla de senal congelada; sobre la medicion, 0 violaciones en normales votadas (2-3 por canal); 100 % de cobertura |
 | T7.4 | Fusion PINN + Rules | Completado (F4-M6): `ml/models/fusion.py`, 0,5 s_pinn + 0,5 r con override de reglas; tau = p99,9 de los normales de val (11,36), umbral 0,1357 calibrado en val (no factible con recall 99,9 % y FP <= 5 %); 100 % de cobertura |
 | T7.5 | `ml/validation/safety_check.py` | Parcial (F4-M6): en el stage `evaluate`; recall CRITICAL de test 1.810 / 1.813 = 99,83 % (**criterio 2 FALLADO**, > 99,9 %), cota 99,57 %, episodios 8 / 8, FP en normales 5,5 %; 100 % de cobertura; falta generar `dvc.lock` y `metrics/pinn_safety_metrics.json` en Windows |
-| T7.6 | SHAP: top 3 features por prediccion | Pendiente |
-| T7.7 | Benchmark latencia PINN < 50 ms p99 CPU | Pendiente |
+| T7.6 | SHAP: top 3 features por prediccion | Completado (F4-M7): `ml/validation/explain.py` (`shap.GradientExplainer` sobre la salida del sensor con mayor residuo normalizado, fondo de 100 normales de train, top-3 de las 31 entradas), fuera del camino de 50 ms; coste p50 10,5 ms con 200 muestras (2,9 ms con 50, 98 ms con 2.000), top-3 estable en el 94 % frente a la referencia (que se repite a si misma en el 90 %); 100 % de cobertura. `metrics/pinn_explain.json` se genera en Windows (fuera de DVC) |
+| T7.7 | Benchmark latencia PINN < 50 ms p99 CPU | Parcial (F4-M7): `ml/validation/latency_benchmark.py` (fusion completa por instante: normalizar + forward + residuo + 8 reglas votadas + override; N = 10.000, 500 de calentamiento, 3 repeticiones, 1 y 4 hilos); en el contenedor p99 23,6 ms con 4 hilos y 19,1 ms con 1 (informativo), reglas 84-86 % del tiempo; 100 % de cobertura. Falta la medicion `local-cpu` en Windows y commitear `metrics/pinn_latency.json` (criterio 3) |
 
 ---
 
@@ -629,12 +629,14 @@ Lo que impide dar por cerrada la Fase 2 en el cluster y que **no** se resuelve e
 3. Fase 3 cerrada en local (F3-M8, calibracion con OpenMC en Docker, es opcional).
 4. **Fase 4**: en Windows, (a) `python ml/training/grid_search.py` (~10-11 min) y comprobar que el ganador de
    `metrics/pinn_grid.json` es (1e3, 1e5) como en `params.yaml` (si no, corregir `params.yaml`); (b)
-   `.\infra\scripts\Invoke-Pipeline.ps1 -Stage evaluate` (rehace `train`); (c) commitear `dvc.lock`,
-   `metrics/pinn_grid.json`, `metrics/pinn_train_metrics.json`, `metrics/pinn_physics_metrics.json` y
-   `metrics/pinn_safety_metrics.json` (el stage `evaluate` ejecuta ya `physics_check` y `safety_check`). El criterio 2
-   sale FALLADO en el contenedor (99,83 %, hallazgos M6-x del plan): decidir si se acepta como limite medido o se
-   cambia algo (agregacion temporal, etiquetas de Fase 3). Despues **F4-M7** (SHAP y latencia; T7.6, T7.7) cuando el
-   usuario lo indique. F4-M1 a F4-M6 estan en `main`.
+   `.\infra\scripts\Invoke-Pipeline.ps1 -Stage evaluate` (rehace `train`); (c) sin otra carga en la CPU,
+   `python ml/validation/latency_benchmark.py` (~13 min, entorno `local-cpu`, criterio 3) y
+   `python ml/validation/explain.py` (~20 s); (d) commitear `dvc.lock`, `metrics/pinn_grid.json`,
+   `metrics/pinn_train_metrics.json`, `metrics/pinn_physics_metrics.json`, `metrics/pinn_safety_metrics.json`,
+   `metrics/pinn_latency.json` y `metrics/pinn_explain.json`. El criterio 2 queda FALLADO como limite medido (99,83 %,
+   M6-4; decision del usuario en F4-M7). Despues **F4-M8** (verificacion y cierre de fase: `Verify-Phase4.ps1`,
+   `test_verify_phase4_script.py` y `Docs/ReactorGuard_Fase4_PINN.md`) cuando el usuario lo indique. F4-M1 a F4-M7
+   estan en `main`.
 
 Referencia tecnica del camino de streaming (invariantes, contrato de mensajes, commit, rebalanceo, metricas y
 runbook): [ReactorGuard_Fase2_Streaming.md](ReactorGuard_Fase2_Streaming.md).

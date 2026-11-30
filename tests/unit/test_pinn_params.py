@@ -16,13 +16,18 @@ import yaml
 
 from ml.training.pinn_params import (
     DEFAULT_PARAMS_PATH,
+    LATENCY_ENVIRONMENTS,
     SAFETY_RULE_MODES,
+    PinnExplainParams,
     PinnGridParams,
+    PinnLatencyParams,
     PinnParams,
     PinnPhysicsParams,
     PinnSafetyParams,
     PinnTrainParams,
+    load_pinn_explain_params,
     load_pinn_grid_params,
+    load_pinn_latency_params,
     load_pinn_params,
     load_pinn_physics_params,
     load_pinn_safety_params,
@@ -551,3 +556,216 @@ class TestSafetyParams:
         assert load_pinn_params(path).test_runs_per_scenario == 1
         assert load_pinn_train_params(path).hidden == 16
         assert load_pinn_physics_params(path).num_threads == 1
+
+
+# ----------------------------------------------------------------------
+# SHAP y latencia (F4-M7): load_pinn_explain_params y load_pinn_latency_params
+# ----------------------------------------------------------------------
+
+EXPLAIN_KEYS = (
+    "explain_background",
+    "explain_instances",
+    "explain_nsamples",
+    "explain_reference_nsamples",
+    "explain_top_k",
+    "explain_metrics_path",
+)
+LATENCY_KEYS = (
+    "latency_n_instants",
+    "latency_warmup",
+    "latency_repeats",
+    "latency_threads",
+    "latency_environment",
+    "latency_metrics_path",
+)
+
+
+def _m7_section(**overrides: Any) -> dict[str, Any]:
+    """Return a valid pinn: section for explain and the latency benchmark."""
+    section = _safety_section(
+        num_threads=4,
+        explain_background=100,
+        explain_instances=50,
+        explain_nsamples=[50, 100, 200, 500],
+        explain_reference_nsamples=2000,
+        explain_top_k=3,
+        explain_metrics_path="metrics/pinn_explain.json",
+        latency_n_instants=10000,
+        latency_warmup=500,
+        latency_repeats=3,
+        latency_threads=[1, 4],
+        latency_environment="local-cpu",
+        latency_metrics_path="metrics/pinn_latency.json",
+    )
+    section.update(overrides)
+    return section
+
+
+def _load_explain(tmp_path: Path, **overrides: Any) -> PinnExplainParams:
+    path = _write(tmp_path / "p.yaml", {"pinn": _m7_section(**overrides)})
+    return load_pinn_explain_params(path)
+
+
+def _load_latency(tmp_path: Path, **overrides: Any) -> PinnLatencyParams:
+    path = _write(tmp_path / "p.yaml", {"pinn": _m7_section(**overrides)})
+    return load_pinn_latency_params(path)
+
+
+class TestExplainParams:
+    """The explain_* keys resolve and fail naming the key."""
+
+    def test_typed_values(self, tmp_path: Path) -> None:
+        """Integers, an increasing tuple and paths."""
+        assert _load_explain(tmp_path) == PinnExplainParams(
+            data_dir=Path("data/processed/sim_pinn"),
+            model_dir=Path("models/pinn/candidate"),
+            num_threads=4,
+            seed=42,
+            background=100,
+            instances=50,
+            nsamples=(50, 100, 200, 500),
+            reference_nsamples=2000,
+            top_k=3,
+            metrics_path=Path("metrics/pinn_explain.json"),
+        )
+
+    def test_repository_values(self) -> None:
+        """The versioned params.yaml carries the values decided in F4-M7."""
+        assert load_pinn_explain_params(REPO_ROOT / "params.yaml") == _load_explain_repo()
+
+    def test_fixture_section_resolves(self, tmp_path: Path) -> None:
+        """tests/support carries the explain keys too."""
+        path = _write(tmp_path / "p.yaml", {"pinn": pinn_train_section(tmp_path)})
+        assert load_pinn_explain_params(path).top_k == 3
+
+    @pytest.mark.parametrize("key", EXPLAIN_KEYS)
+    def test_missing_key_names_the_key(self, tmp_path: Path, key: str) -> None:
+        """Every explain key is required."""
+        section = _m7_section()
+        del section[key]
+        path = _write(tmp_path / "p.yaml", {"pinn": section})
+        with pytest.raises(KeyError, match=f"'pinn.{key}'"):
+            load_pinn_explain_params(path)
+
+    @pytest.mark.parametrize(
+        ("key", "value", "message"),
+        [
+            ("explain_background", 0, "positive integer"),
+            ("explain_instances", -1, "positive integer"),
+            ("explain_nsamples", [], "non-empty list"),
+            ("explain_nsamples", 50, "non-empty list"),
+            ("explain_nsamples", [50, 50], "distinct"),
+            ("explain_nsamples", [0, 50], "positive"),
+            ("explain_nsamples", [50.0], "integers"),
+            ("explain_nsamples", [True], "integers"),
+            ("explain_nsamples", [200, 100], "increasing"),
+            ("explain_reference_nsamples", 500, "greater than"),
+            ("explain_top_k", 0, "positive integer"),
+            ("explain_metrics_path", "", "non-empty path"),
+        ],
+    )
+    def test_out_of_range_values(self, tmp_path: Path, key: str, value: Any, message: str) -> None:
+        """Each invalid value is rejected naming the key."""
+        with pytest.raises(ValueError, match=f"'pinn.{key}'.*{message}"):
+            _load_explain(tmp_path, **{key: value})
+
+    def test_metrics_cannot_nest(self, tmp_path: Path) -> None:
+        """The metrics file lives outside the model out."""
+        with pytest.raises(ValueError, match="no pueden anidarse"):
+            _load_explain(tmp_path, explain_metrics_path="models/pinn/candidate/x.json")
+
+
+def _load_explain_repo() -> PinnExplainParams:
+    """Return the explain view the repository must resolve to."""
+    return PinnExplainParams(
+        data_dir=Path("data/processed/sim_pinn"),
+        model_dir=Path("models/pinn/candidate"),
+        num_threads=4,
+        seed=42,
+        background=100,
+        instances=50,
+        nsamples=(50, 100, 200, 500),
+        reference_nsamples=2000,
+        top_k=3,
+        metrics_path=Path("metrics/pinn_explain.json"),
+    )
+
+
+class TestLatencyParams:
+    """The latency_* keys resolve on top of the safety view and fail naming the key."""
+
+    def test_typed_values(self, tmp_path: Path) -> None:
+        """The safety view is embedded; threads are a tuple."""
+        params = _load_latency(tmp_path, latency_warmup=0)
+        assert params.safety == load_pinn_safety_params(tmp_path / "p.yaml")
+        assert (params.n_instants, params.warmup, params.repeats) == (10000, 0, 3)
+        assert params.threads == (1, 4)
+        assert params.environment == "local-cpu"
+        assert params.metrics_path == Path("metrics/pinn_latency.json")
+
+    def test_environments(self, tmp_path: Path) -> None:
+        """Only local-cpu decides; the container label is accepted."""
+        assert LATENCY_ENVIRONMENTS == ("local-cpu", "container")
+        assert _load_latency(tmp_path, latency_environment="container").environment == (
+            "container"
+        )
+
+    def test_repository_values(self) -> None:
+        """The versioned params.yaml carries the values decided in F4-M7."""
+        params = load_pinn_latency_params(REPO_ROOT / "params.yaml")
+        assert params.safety == load_pinn_safety_params(REPO_ROOT / "params.yaml")
+        assert (params.n_instants, params.warmup, params.repeats) == (10000, 500, 3)
+        assert params.threads == (1, 4)
+        assert params.environment == "local-cpu"
+        assert params.metrics_path == Path("metrics/pinn_latency.json")
+
+    def test_fixture_section_resolves(self, tmp_path: Path) -> None:
+        """tests/support carries the latency keys too."""
+        path = _write(tmp_path / "p.yaml", {"pinn": pinn_train_section(tmp_path)})
+        assert load_pinn_latency_params(path).threads == (1,)
+
+    def test_no_stage_declares_the_m7_keys(self) -> None:
+        """SHAP and latency are outside DVC: no stage depends on their keys."""
+        stages = yaml.safe_load((REPO_ROOT / "dvc.yaml").read_text(encoding="utf-8"))["stages"]
+        declared = {str(entry) for stage in stages.values() for entry in stage.get("params", [])}
+        assert not {f"pinn.{key}" for key in (*EXPLAIN_KEYS, *LATENCY_KEYS)} & declared
+
+    @pytest.mark.parametrize("key", LATENCY_KEYS)
+    def test_missing_key_names_the_key(self, tmp_path: Path, key: str) -> None:
+        """Every latency key is required."""
+        section = _m7_section()
+        del section[key]
+        path = _write(tmp_path / "p.yaml", {"pinn": section})
+        with pytest.raises(KeyError, match=f"'pinn.{key}'"):
+            load_pinn_latency_params(path)
+
+    @pytest.mark.parametrize(
+        ("key", "value", "message"),
+        [
+            ("latency_n_instants", 0, "positive integer"),
+            ("latency_warmup", -1, "non-negative integer"),
+            ("latency_repeats", 0, "positive integer"),
+            ("latency_threads", [1], "must include num_threads"),
+            ("latency_threads", [4, 4], "distinct"),
+            ("latency_threads", "4", "non-empty list"),
+            ("latency_environment", "cluster", "one of"),
+            ("latency_environment", "", "non-empty string"),
+            ("latency_metrics_path", "", "non-empty path"),
+        ],
+    )
+    def test_out_of_range_values(self, tmp_path: Path, key: str, value: Any, message: str) -> None:
+        """Each invalid value is rejected naming the key."""
+        with pytest.raises(ValueError, match=f"'pinn.{key}'.*{message}"):
+            _load_latency(tmp_path, **{key: value})
+
+    def test_metrics_cannot_nest(self, tmp_path: Path) -> None:
+        """The metrics file lives outside the data out."""
+        with pytest.raises(ValueError, match="no pueden anidarse"):
+            _load_latency(tmp_path, latency_metrics_path="data/processed/sim_pinn/l.json")
+
+    def test_other_views_ignore_the_m7_keys(self, tmp_path: Path) -> None:
+        """The DVC views read the same section unaffected."""
+        path = _write(tmp_path / "p.yaml", {"pinn": _m7_section()})
+        assert load_pinn_params(path).test_runs_per_scenario == 1
+        assert load_pinn_physics_params(path).num_threads == 4
+        assert load_pinn_safety_params(path).safety_rule_mode == "voted"

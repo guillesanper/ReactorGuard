@@ -19,6 +19,8 @@ Una vista de la misma seccion por stage, para que cada uno declare en
   anade las claves `grid_*`.
 - `PinnSafetyParams` (F4-M6): checkpoint, val, test, calibracion y metricas de
   `safety_check` en el stage evaluate (claves `safety_*`).
+- `PinnExplainParams` y `PinnLatencyParams` (F4-M7): SHAP (`explain_*`) y benchmark
+  de latencia (`latency_*`), fuera de DVC (miden tiempos, no son deterministas).
 """
 
 from __future__ import annotations
@@ -604,5 +606,184 @@ def load_pinn_grid_params(params_path: str | Path = DEFAULT_PARAMS_PATH) -> Pinn
         lambda_mass=_lambda_values(section, "grid_lambda_mass"),
         min_val_satisfaction=satisfaction,
         seed_repeats=_positive_int(section, "grid_seed_repeats"),
+        metrics_path=metrics_path,
+    )
+
+
+# ----------------------------------------------------------------------
+# SHAP y latencia (F4-M7, fuera de DVC)
+# ----------------------------------------------------------------------
+
+LATENCY_ENVIRONMENTS: tuple[str, ...] = ("local-cpu", "container")
+"""Etiquetas de entorno de la medicion de latencia; solo `local-cpu` decide (criterio 3)."""
+
+
+def _positive_ints(section: dict[str, Any], key: str) -> tuple[int, ...]:
+    """Return a non-empty list of distinct positive integers, in order."""
+    raw = _require(section, key)
+    message = (
+        f"params.yaml: '{_SECTION}.{key}' must be a non-empty list of distinct positive "
+        f"integers, got {raw!r}."
+    )
+    if not isinstance(raw, list) or not raw:
+        raise ValueError(message)
+    values: list[int] = []
+    for item in raw:
+        if isinstance(item, bool) or not isinstance(item, int) or item <= 0 or item in values:
+            raise ValueError(message)
+        values.append(item)
+    return tuple(values)
+
+
+@dataclass(frozen=True)
+class PinnExplainParams:
+    """Configuracion resuelta de `ml/validation/explain.py` (seccion pinn:).
+
+    Attributes:
+        data_dir: Directorio de `prepare_sim` (train, val y test).
+        model_dir: Directorio del checkpoint (`model.pt`).
+        num_threads: Hilos intra-op de torch.
+        seed: Semilla del fondo, de las instancias y de las semillas de SHAP.
+        background: Instantes normales de train del fondo de GradientExplainer.
+        instances: Instantes CRITICAL de test que se explican.
+        nsamples: Valores de `nsamples` del barrido, crecientes.
+        reference_nsamples: `nsamples` de la explicacion de referencia (mayor que
+            todos los del barrido).
+        top_k: Entradas de cada explicacion.
+        metrics_path: JSON de coste y estabilidad (`metrics/pinn_explain.json`).
+    """
+
+    data_dir: Path
+    model_dir: Path
+    num_threads: int
+    seed: int
+    background: int
+    instances: int
+    nsamples: tuple[int, ...]
+    reference_nsamples: int
+    top_k: int
+    metrics_path: Path
+
+
+def load_pinn_explain_params(params_path: str | Path = DEFAULT_PARAMS_PATH) -> PinnExplainParams:
+    """Load and validate the keys of the pinn: section that explain.py reads.
+
+    Args:
+        params_path: Path to the params file.
+
+    Returns:
+        A fully resolved PinnExplainParams.
+
+    Raises:
+        FileNotFoundError: If params_path does not exist.
+        KeyError: If the pinn: section or a required key is missing.
+        TypeError: If the section is not a mapping.
+        ValueError: If a value is out of range, the sweep is not increasing or does
+            not stay below the reference, or the metrics file would live inside the
+            data or the model directory.
+    """
+    section = _read_section(params_path)
+    data_dir = _path(section, "data_dir")
+    model_dir = _path(section, "model_dir")
+    metrics_path = _path(section, "explain_metrics_path")
+    _check_not_nested(
+        {"data_dir": data_dir, "model_dir": model_dir, "explain_metrics_path": metrics_path}
+    )
+    nsamples = _positive_ints(section, "explain_nsamples")
+    if list(nsamples) != sorted(nsamples):
+        raise ValueError(
+            f"params.yaml: '{_SECTION}.explain_nsamples' must be increasing, got {list(nsamples)}."
+        )
+    reference = _positive_int(section, "explain_reference_nsamples")
+    if reference <= nsamples[-1]:
+        raise ValueError(
+            f"params.yaml: '{_SECTION}.explain_reference_nsamples' ({reference}) must be greater "
+            f"than every value of explain_nsamples (max {nsamples[-1]})."
+        )
+    return PinnExplainParams(
+        data_dir=data_dir,
+        model_dir=model_dir,
+        num_threads=_positive_int(section, "num_threads"),
+        seed=_non_negative_int(section, "seed"),
+        background=_positive_int(section, "explain_background"),
+        instances=_positive_int(section, "explain_instances"),
+        nsamples=nsamples,
+        reference_nsamples=reference,
+        top_k=_positive_int(section, "explain_top_k"),
+        metrics_path=metrics_path,
+    )
+
+
+@dataclass(frozen=True)
+class PinnLatencyParams:
+    """Configuracion resuelta de `ml/validation/latency_benchmark.py` (seccion pinn:).
+
+    Attributes:
+        safety: Claves de safety_check: el benchmark calibra en val la misma fusion
+            (escala, tau, umbral, modo de reglas) y usa num_threads como los hilos
+            que deciden el criterio 3.
+        n_instants: Instantes de test medidos uno a uno (N de D4-15).
+        warmup: Llamadas iniciales descartadas antes de cada medicion.
+        repeats: Repeticiones de la medicion por numero de hilos.
+        threads: Hilos intra-op medidos; incluye num_threads.
+        environment: Etiqueta del entorno (`local-cpu` o `container`).
+        metrics_path: JSON de latencia (`metrics/pinn_latency.json`).
+    """
+
+    safety: PinnSafetyParams
+    n_instants: int
+    warmup: int
+    repeats: int
+    threads: tuple[int, ...]
+    environment: str
+    metrics_path: Path
+
+
+def load_pinn_latency_params(params_path: str | Path = DEFAULT_PARAMS_PATH) -> PinnLatencyParams:
+    """Load and validate the keys of the pinn: section that latency_benchmark.py reads.
+
+    Args:
+        params_path: Path to the params file.
+
+    Returns:
+        A fully resolved PinnLatencyParams.
+
+    Raises:
+        FileNotFoundError: If params_path does not exist.
+        KeyError: If the pinn: section or a required key is missing.
+        TypeError: If the section is not a mapping.
+        ValueError: If a value is out of range, num_threads is not among the
+            measured threads, or the metrics file would live inside the data or
+            the model directory.
+    """
+    safety = load_pinn_safety_params(params_path)
+    section = _read_section(params_path)
+    metrics_path = _path(section, "latency_metrics_path")
+    _check_not_nested(
+        {
+            "data_dir": safety.data_dir,
+            "model_dir": safety.model_dir,
+            "latency_metrics_path": metrics_path,
+        }
+    )
+    threads = _positive_ints(section, "latency_threads")
+    if safety.num_threads not in threads:
+        raise ValueError(
+            f"params.yaml: '{_SECTION}.latency_threads' ({list(threads)}) must include "
+            f"num_threads ({safety.num_threads}), the threads of criterion 3."
+        )
+    environment = _text(section, "latency_environment")
+    if environment not in LATENCY_ENVIRONMENTS:
+        raise ValueError(
+            f"params.yaml: '{_SECTION}.latency_environment' must be one of "
+            f"{list(LATENCY_ENVIRONMENTS)}, got {environment!r}."
+        )
+    return PinnLatencyParams(
+        safety=safety,
+        n_instants=_positive_int(section, "latency_n_instants"),
+        warmup=_non_negative_int(section, "latency_warmup"),
+        repeats=_positive_int(section, "latency_repeats"),
+        threads=threads,
+        environment=environment,
         metrics_path=metrics_path,
     )
