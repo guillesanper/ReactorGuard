@@ -292,17 +292,26 @@ stages:
     # desnormaliza y aplica por run las 7 reglas votadas de physics_constraints
     # (D4-13). El primer instante de cada run no tiene prediccion: no evaluable.
     # Escribe solo metricas, sin reloj ni rutas (identicas byte a byte entre
-    # ejecuciones y con 1 o 4 hilos, medido en F4-M4). safety_check (F4-M6) se
-    # anade a este mismo stage.
-    cmd: python ml/validation/physics_check.py
+    # ejecuciones y con 1 o 4 hilos, medido en F4-M4).
+    #
+    # F4-M6 (T7.3-T7.5): safety_check calibra en val la escala del residuo, tau y el
+    # umbral de la fusion 0,5 s_pinn + 0,5 r (override de reglas sobre la MEDICION,
+    # 7 reglas + senal congelada) y evalua test una sola vez: recall CRITICAL por
+    # instante (D4-10/11, criterio 2), por episodio, cota de Clopper-Pearson, falsos
+    # positivos en normales y recall por tipo y nivel. Lee tambien val. JSON sin reloj
+    # ni rutas (identico con 1 o 4 hilos, medido en F4-M6).
+    cmd:
+      - python ml/validation/physics_check.py
+      - python ml/validation/safety_check.py
     deps:
       - ml/validation/physics_check.py
+      - ml/validation/safety_check.py
       # Carga del checkpoint, contexto (D4-2), loader y columnas de prepare_sim.
       - ml/training/checkpoint.py
       - ml/training/pinn_data.py
       - ml/training/pinn_params.py
       - ml/training/sim_dataset.py
-      # Red y estado fisico que importa el checkpoint (F4-M2).
+      # Red y estado fisico que importa el checkpoint (F4-M2); reglas y fusion (F4-M6).
       - ml/models
       # Reglas, catalogo, planta, tabla del agua y loaders de parametros.
       - data/simulation
@@ -316,10 +325,18 @@ stages:
       - pinn.model_dir
       - pinn.num_threads
       - pinn.physics_metrics_path
+      - pinn.safety_tau_percentile
+      - pinn.safety_min_val_recall
+      - pinn.safety_max_val_fpr
+      - pinn.safety_score_weight
+      - pinn.safety_rule_mode
+      - pinn.safety_metrics_path
       # De donde LEE el catalogo, los umbrales de planta y la tabla del agua.
       - simulation.sensors_path
       - simulation.plant_parameters_path
       - simulation.water_table_path
     metrics:
       - metrics/pinn_physics_metrics.json:
+          cache: false
+      - metrics/pinn_safety_metrics.json:
           cache: false

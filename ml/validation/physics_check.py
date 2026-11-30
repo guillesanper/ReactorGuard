@@ -382,15 +382,12 @@ def _read_tags(data_dir: Path) -> tuple[str, ...]:
     return tuple(str(tag) for tag in document["tags"])
 
 
-def _check_tags(
-    data_dir: Path, checkpoint_tags: Sequence[str], catalog_tags: Sequence[str]
-) -> None:
+def check_tags(data_dir: Path, checkpoint_tags: Sequence[str], catalog_tags: Sequence[str]) -> None:
     """Raise if prepare_sim, the checkpoint and the catalog disagree on the sensor order."""
     data_tags = _read_tags(data_dir)
     if tuple(checkpoint_tags) != tuple(catalog_tags) or data_tags != tuple(catalog_tags):
         raise ValueError(
-            "physics_check: the sensor order of the checkpoint, prepare_sim and the catalog "
-            "must agree."
+            "the sensor order of the checkpoint, prepare_sim and the catalog must agree."
         )
 
 
@@ -414,7 +411,7 @@ def run_physics_check(params_path: str | Path, params: PinnPhysicsParams) -> Phy
     limits = ConstraintLimits.from_plant(load_plant_params(simulation.plant_parameters_path))
     model_path = params.model_dir / MODEL_FILE
     loaded = load_checkpoint(model_path)
-    _check_tags(params.data_dir, loaded.stats.tags, catalog.tags)
+    check_tags(params.data_dir, loaded.stats.tags, catalog.tags)
     tags = loaded.stats.tags
     path = params.data_dir / f"{SPLIT}.parquet"
     if not path.exists():

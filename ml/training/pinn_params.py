@@ -17,6 +17,8 @@ Una vista de la misma seccion por stage, para que cada uno declare en
 - `PinnGridParams` (F4-M5): rejilla de lambdas de `ml/training/grid_search.py`,
   fuera de DVC. Entrena con las claves del stage train (vista `PinnTrainParams`) y
   anade las claves `grid_*`.
+- `PinnSafetyParams` (F4-M6): checkpoint, val, test, calibracion y metricas de
+  `safety_check` en el stage evaluate (claves `safety_*`).
 """
 
 from __future__ import annotations
@@ -411,6 +413,111 @@ def load_pinn_physics_params(params_path: str | Path = DEFAULT_PARAMS_PATH) -> P
         model_dir=model_dir,
         num_threads=_positive_int(section, "num_threads"),
         physics_metrics_path=physics_metrics_path,
+    )
+
+
+# ----------------------------------------------------------------------
+# Stage evaluate (F4-M6): safety_check
+# ----------------------------------------------------------------------
+
+SAFETY_RULE_MODES: tuple[str, ...] = ("voted", "per_channel")
+"""Modos del Rule Engine que admite `pinn.safety_rule_mode` (D4-13)."""
+
+
+@dataclass(frozen=True)
+class PinnSafetyParams:
+    """Configuracion resuelta de `safety_check` en el stage evaluate (seccion pinn:).
+
+    Los nombres de los campos son los de las claves, para que el stage declare
+    exactamente lo que lee.
+
+    Attributes:
+        data_dir: Directorio de `prepare_sim` del que se leen val y test.
+        model_dir: Directorio del checkpoint (`model.pt`) del stage train.
+        num_threads: Hilos intra-op de torch durante la prediccion.
+        safety_tau_percentile: Percentil (0, 100] del residuo agregado de los
+            normales de val que fija tau.
+        safety_min_val_recall: Recall CRITICAL por instante exigido en val, en (0, 1].
+        safety_max_val_fpr: Tasa maxima de falsos positivos en los normales de val,
+            en [0, 1].
+        safety_score_weight: Peso de s_pinn en la fusion, en (0, 1); las reglas
+            pesan 1 - safety_score_weight.
+        safety_rule_mode: Modo de las reglas que deciden la alerta y el override
+            (`voted` o `per_channel`).
+        safety_metrics_path: JSON de seguridad (criterio 2, D4-10/11).
+    """
+
+    data_dir: Path
+    model_dir: Path
+    num_threads: int
+    safety_tau_percentile: float
+    safety_min_val_recall: float
+    safety_max_val_fpr: float
+    safety_score_weight: float
+    safety_rule_mode: str
+    safety_metrics_path: Path
+
+
+def _in_range(
+    section: dict[str, Any], key: str, low: float, high: float, low_open: bool, high_open: bool
+) -> float:
+    """Return a finite number inside an interval with open or closed ends."""
+    value = _number(section, key)
+    below = value <= low if low_open else value < low
+    above = value >= high if high_open else value > high
+    if below or above:
+        interval = f"{'(' if low_open else '['}{low:g}, {high:g}{')' if high_open else ']'}"
+        raise ValueError(f"params.yaml: '{_SECTION}.{key}' must be in {interval}, got {value}.")
+    return value
+
+
+def load_pinn_safety_params(params_path: str | Path = DEFAULT_PARAMS_PATH) -> PinnSafetyParams:
+    """Load and validate the keys of the pinn: section that safety_check reads.
+
+    Args:
+        params_path: Path to the params file.
+
+    Returns:
+        A fully resolved PinnSafetyParams.
+
+    Raises:
+        FileNotFoundError: If params_path does not exist.
+        KeyError: If the pinn: section or a required key is missing.
+        TypeError: If the section is not a mapping.
+        ValueError: If a value is out of range or the metrics file would live
+            inside the data or the model directory.
+    """
+    section = _read_section(params_path)
+    data_dir = _path(section, "data_dir")
+    model_dir = _path(section, "model_dir")
+    metrics_path = _path(section, "safety_metrics_path")
+    _check_not_nested(
+        {"data_dir": data_dir, "model_dir": model_dir, "safety_metrics_path": metrics_path}
+    )
+    mode = _require(section, "safety_rule_mode")
+    if mode not in SAFETY_RULE_MODES:
+        raise ValueError(
+            f"params.yaml: '{_SECTION}.safety_rule_mode' must be one of "
+            f"{list(SAFETY_RULE_MODES)}, got {mode!r}."
+        )
+    return PinnSafetyParams(
+        data_dir=data_dir,
+        model_dir=model_dir,
+        num_threads=_positive_int(section, "num_threads"),
+        safety_tau_percentile=_in_range(
+            section, "safety_tau_percentile", 0.0, 100.0, low_open=True, high_open=False
+        ),
+        safety_min_val_recall=_in_range(
+            section, "safety_min_val_recall", 0.0, 1.0, low_open=True, high_open=False
+        ),
+        safety_max_val_fpr=_in_range(
+            section, "safety_max_val_fpr", 0.0, 1.0, low_open=False, high_open=False
+        ),
+        safety_score_weight=_in_range(
+            section, "safety_score_weight", 0.0, 1.0, low_open=True, high_open=True
+        ),
+        safety_rule_mode=str(mode),
+        safety_metrics_path=metrics_path,
     )
 
 

@@ -33,7 +33,9 @@ from ml.training.checkpoint import MODEL_FILE, LoadedModel, load_checkpoint
 from ml.training.pinn_data import context_features
 from ml.training.pinn_params import (
     PinnPhysicsParams,
+    PinnSafetyParams,
     load_pinn_physics_params,
+    load_pinn_safety_params,
     load_pinn_train_params,
 )
 from ml.training.sim_dataset import value_columns
@@ -432,10 +434,11 @@ class TestRepository:
         )
 
     def test_evaluate_declares_exactly_the_keys_it_reads(self) -> None:
-        """pinn.* params = loader fields; simulation.* = the three tables read."""
+        """pinn.* params = fields of both loaders; simulation.* = the three tables read."""
         stage = _stage("evaluate")
         declared = {p.split(".", 1)[1] for p in stage["params"] if p.startswith("pinn.")}
-        assert declared == set(PinnPhysicsParams.__dataclass_fields__)
+        fields = set(PinnPhysicsParams.__dataclass_fields__)
+        assert declared == fields | set(PinnSafetyParams.__dataclass_fields__)
         simulation = {p for p in stage["params"] if p.startswith("simulation.")}
         assert simulation == {
             "simulation.sensors_path",
@@ -447,11 +450,19 @@ class TestRepository:
         """Only metrics (no outs); deps on every module imported and on the inputs."""
         stage = _stage("evaluate")
         params = load_pinn_physics_params(REPO_ROOT / "params.yaml")
-        assert stage["cmd"] == "python ml/validation/physics_check.py"
+        safety = load_pinn_safety_params(REPO_ROOT / "params.yaml")
+        assert stage["cmd"] == [
+            "python ml/validation/physics_check.py",
+            "python ml/validation/safety_check.py",
+        ]
         assert "outs" not in stage
-        assert stage["metrics"] == [{params.physics_metrics_path.as_posix(): {"cache": False}}]
+        assert stage["metrics"] == [
+            {params.physics_metrics_path.as_posix(): {"cache": False}},
+            {safety.safety_metrics_path.as_posix(): {"cache": False}},
+        ]
         expected = {
             "ml/validation/physics_check.py",
+            "ml/validation/safety_check.py",
             "ml/training/checkpoint.py",
             "ml/training/pinn_data.py",
             "ml/training/pinn_params.py",

@@ -1,6 +1,6 @@
 # ReactorGuard — Registro de Progreso
 **Nuclear Reactor Anomaly Detection Platform**
-*Actualizado: 2026-11-10 — Fase 2 verificada contra el commit `d35f802`; **Fase 3 cerrada en local** (F3-M7: `Verify-Phase3.ps1 -FromScratch` con los 4 criterios CUMPLIDOS); F3-M1 a F3-M7 commiteados (rama `feat/stage-simulate`, `afa5e85`); **Fase 4: plan aprobado; F4-M1 (stage `prepare_sim`), F4-M2 (modelo y perdidas fisicas) y F4-M3 (loop, MLflow y stage `train`) hechos** (en `main`, 2026-11-24)*
+*Actualizado: 2026-11-30 — Fase 2 verificada contra el commit `d35f802`; **Fase 3 cerrada en local** (F3-M7: `Verify-Phase3.ps1 -FromScratch` con los 4 criterios CUMPLIDOS); F3-M1 a F3-M7 commiteados (rama `feat/stage-simulate`, `afa5e85`); **Fase 4: plan aprobado; F4-M1 (stage `prepare_sim`), F4-M2 (modelo y perdidas fisicas) y F4-M3 (loop, MLflow y stage `train`) hechos** (en `main`, 2026-11-24); **F4-M4 a F4-M6 hechos** (en `main`, 2026-11-30; criterio 2 FALLADO en el contenedor, 99,83 %)*
 
 Este documento distingue tres cosas que antes se confundian: **codigo escrito**, **verificado en local**
 y **criterio medido en el entorno real**. Una tarea puede estar completada como codigo y aun asi no
@@ -15,7 +15,7 @@ tener su criterio de exito medido.
 | 1 | Foundation – GKE + Kafka | 1–2 | Codigo completo, **sin desplegar**; criterios sin medir |
 | 2 | Data Pipeline + Sensor Validator | 3–4 | **Codigo completo y verificado en local**; criterios 2 y 4 CUMPLIDOS, 1 y 3 NO MEDIDOS hasta medir en el cluster |
 | 3 | Simulation Layer (OpenMC + PyDy) | 5 | **Cerrada en local (F3-M7)**: los 4 criterios CUMPLIDOS con `Verify-Phase3.ps1 -FromScratch` (salida 0): 8/8 tipos y 144/144 modos, conservacion 100 % y matriz esperada, 1.377.000 lecturas con verdad-terreno (168.958 con fallo, opcion B de D11), stage `simulate` reproducible bit a bit. F3-M8 (OpenMC) opcional y pendiente. Referencia en `ReactorGuard_Fase3_Simulacion.md`; plan en `ReactorGuard_Fase3_Plan.md` |
-| 4 | ML Core – PINN Training | 6–7 | **En curso**: plan aprobado (D4-1 a D4-16); F4-M1 hecho (stage `prepare_sim`, datos de la PINN repartidos por run); modelo, entrenamiento y validacion pendientes (M2-M8) |
+| 4 | ML Core – PINN Training | 6–7 | **En curso**: plan aprobado (D4-1 a D4-16); F4-M1 a F4-M6 hechos (datos, modelo, entrenamiento, validacion fisica, rejilla de lambdas, Rule Engine, fusion y seguridad; criterio 2 FALLADO en el contenedor, 99,83 %); SHAP, latencia y cierre pendientes (M7-M8) |
 | 5 | Uncertainty – BNN + Conformal Prediction | 8 | No iniciada |
 | 6 | API + K8s Serving | 9–10 | No iniciada (solo andamiaje, 2 de 4 endpoints devuelven 501) |
 | 7 | CI/CD + Security Gates | 11 | Solo esqueleto (`ci.yaml`, `terraform.yaml`, `dependabot.yml`) |
@@ -434,8 +434,8 @@ dT/dt exige un salto de 1800 K entre muestras (C5): no es un detector a esa cade
 **Semanas 6–7** · Plan **aprobado** (2026-11-10, D4-1 a D4-16 tal como se proponen; la retirada de claves de
 `training:` de D4-9 pasa a M3): [ReactorGuard_Fase4_Plan.md](ReactorGuard_Fase4_Plan.md) (preflight medido, choques
 C1-C9, hitos F4-M1 a F4-M8, stages `prepare_sim`, `train` y `evaluate`, `Verify-Phase4.ps1`). **F4-M1 hecho**: stage
-`prepare_sim`; **F4-M2 hecho**: red y perdidas fisicas; **F4-M3 hecho**: loop de entrenamiento, MLflow y stage `train`
-(seccion 15 del plan).
+`prepare_sim`; **F4-M2 hecho**: red y perdidas fisicas; **F4-M3 hecho**: loop de entrenamiento, MLflow y stage `train`;
+**F4-M4 a F4-M6 hechos**: validacion fisica, rejilla de lambdas y Rule Engine, fusion y seguridad (seccion 15 del plan).
 
 **F4-M1 (datos de entrenamiento)** aporta `ml/training/pinn_params.py` (loader de la seccion nueva `pinn:`),
 `ml/training/sim_dataset.py` (manifiesto con verificacion de `sha256`, reparto por run estratificado de D4-7, frame
@@ -496,6 +496,26 @@ copiado a mano a `params.yaml`; reentrenado, test sigue en 13.491 / 13.491 (100 
 Criterio 4 en el contenedor: 20 runs con tag `grid` en el store = 20 entradas del manifiesto. El manifiesto del
 contenedor no se commitea (sus run_id solo existen en ese store, hallazgo M5-6): se genera en Windows.
 
+**F4-M6 (Rule Engine, fusion y seguridad, T7.3-T7.5)** crea `ml/models/rules.py` (adaptador sobre
+`physics_constraints`: las 7 reglas votadas o por canal y una octava, **senal congelada**, valor(t) == valor(t-1) en
+algun sensor), `ml/models/fusion.py` (residuo medicion - prediccion dividido por su desviacion por sensor en los
+normales de val y agregado con el maximo; `s_pinn = min(1, residuo / tau)` con tau = p99,9 de los normales de val;
+`score = 0,5 s_pinn + 0,5 r`; override: una regla violada es alerta aunque el score sea bajo; umbral calibrado en val)
+y `ml/validation/safety_check.py`, que entra en el stage `evaluate` (claves `pinn.safety_*`, vista `PinnSafetyParams`)
+y escribe `metrics/pinn_safety_metrics.json`. Con el diseno acordado al abrir el hito (solo residuo y las 7 reglas) el
+recall CRITICAL de test era el 60,2 %: **el bloqueado de test (0 / 711) no lo veia nada** (se bloquean `ROD-POS-01/02`
+y `PT-SG-1`, que ninguna regla lee, y la PINN predice desde el valor ya congelado). La regla de senal congelada
+(decision del usuario) lo detecta entero sin falsos positivos (0 de los normales de val y test). Con ella, **ningun
+umbral cumple a la vez recall en val >= 99,9 % y falsos positivos <= 5 %**: se toma el mas bajo dentro del tope
+(0,1357; val 99,65 % con 4,99 % de falsos positivos) y la calibracion queda marcada como no factible. **Test: recall
+CRITICAL por instante 1.810 / 1.813 = 99,83 % (criterio 2 FALLADO, umbral > 99,9 %)**, cota de Clopper-Pearson al 95 %
+99,57 %, episodios 8 / 8 (retardo maximo 1 instante), falsos positivos en normales 431 / 7.846 (5,5 %; todos del
+residuo, 0 de las reglas). Por tipo: bloqueado 711 / 711, excursion 550 / 551, vacio 549 / 551; los 3 fallos son el
+primer o el ultimo instante de su episodio. Votadas y por canal dan la misma fusion (por canal +29 CRITICAL en val
+solo con reglas, ya cubiertos por el residuo, y 2-3 falsos positivos): deciden las votadas. Stage ~7,5 s de pared
+(4,3 s de prediccion y reglas, 90 % en las 14 evaluaciones por canal); JSON de 14.877 bytes identico entre ejecuciones
+y con 1 o 4 hilos.
+
 El andamiaje restante: `predictor.py` **no se puede importar** con `mapie 1.4.1` (`MapieRegressor` ya no existe en la API 1.x);
 ademas espera la tupla del LSTM retirado. No se toca en Fase 4 (D4-16).
 
@@ -508,9 +528,9 @@ ademas espera la tupla del LSTM retirado. No se toca en Fase 4 (D4-16).
 | T6.5 | `ml/validation/physics_check.py` | Completado (F4-M4): satisfaccion de las 7 reglas votadas sobre la prediccion de test 13.491 / 13.491 (100 %; normales 7.837 / 7.837; medicion 88,1 %), 100 % de cobertura en `ml/validation`; stage `evaluate` en `dvc.yaml` (solo `physics_check`); falta generar `dvc.lock` y `metrics/pinn_physics_metrics.json` en Windows |
 | T7.1 | Reentrenamiento con dataset de simulacion | Parcial (F4-M5): reentrenado con los lambdas de la rejilla (1e3, 1e5) en el contenedor (val_data 0,28913; test 100 % de satisfaccion); falta regenerar `model.pt`, metricas y `dvc.lock` de `train` y `evaluate` en Windows |
 | T7.2 | Grid search lambda_energy y lambda_mass | Parcial (F4-M5): `ml/training/grid_search.py`, 20 runs en MLflow (16 + 4 repeticiones de semilla), ganador (1e3, 1e5) en `params.yaml`, 100 % de cobertura; falta ejecutar la rejilla en Windows y commitear `metrics/pinn_grid.json` (criterio 4 sobre el store local) |
-| T7.3 | `ml/models/rules.py`: 6 constraints del TDD | Pendiente |
-| T7.4 | Fusion PINN + Rules | Pendiente |
-| T7.5 | `ml/validation/safety_check.py` | Pendiente |
+| T7.3 | `ml/models/rules.py`: 6 constraints del TDD | Completado (F4-M6): adaptador sobre `physics_constraints` (7 reglas, votadas y por canal) + regla de senal congelada; sobre la medicion, 0 violaciones en normales votadas (2-3 por canal); 100 % de cobertura |
+| T7.4 | Fusion PINN + Rules | Completado (F4-M6): `ml/models/fusion.py`, 0,5 s_pinn + 0,5 r con override de reglas; tau = p99,9 de los normales de val (11,36), umbral 0,1357 calibrado en val (no factible con recall 99,9 % y FP <= 5 %); 100 % de cobertura |
+| T7.5 | `ml/validation/safety_check.py` | Parcial (F4-M6): en el stage `evaluate`; recall CRITICAL de test 1.810 / 1.813 = 99,83 % (**criterio 2 FALLADO**, > 99,9 %), cota 99,57 %, episodios 8 / 8, FP en normales 5,5 %; 100 % de cobertura; falta generar `dvc.lock` y `metrics/pinn_safety_metrics.json` en Windows |
 | T7.6 | SHAP: top 3 features por prediccion | Pendiente |
 | T7.7 | Benchmark latencia PINN < 50 ms p99 CPU | Pendiente |
 
@@ -610,9 +630,11 @@ Lo que impide dar por cerrada la Fase 2 en el cluster y que **no** se resuelve e
 4. **Fase 4**: en Windows, (a) `python ml/training/grid_search.py` (~10-11 min) y comprobar que el ganador de
    `metrics/pinn_grid.json` es (1e3, 1e5) como en `params.yaml` (si no, corregir `params.yaml`); (b)
    `.\infra\scripts\Invoke-Pipeline.ps1 -Stage evaluate` (rehace `train`); (c) commitear `dvc.lock`,
-   `metrics/pinn_grid.json`, `metrics/pinn_train_metrics.json` y `metrics/pinn_physics_metrics.json`. Despues
-   **F4-M6** (Rule Engine, fusion y seguridad; T7.3, T7.4, T7.5) cuando el usuario lo indique. F4-M1 a F4-M5 estan
-   en `main`.
+   `metrics/pinn_grid.json`, `metrics/pinn_train_metrics.json`, `metrics/pinn_physics_metrics.json` y
+   `metrics/pinn_safety_metrics.json` (el stage `evaluate` ejecuta ya `physics_check` y `safety_check`). El criterio 2
+   sale FALLADO en el contenedor (99,83 %, hallazgos M6-x del plan): decidir si se acepta como limite medido o se
+   cambia algo (agregacion temporal, etiquetas de Fase 3). Despues **F4-M7** (SHAP y latencia; T7.6, T7.7) cuando el
+   usuario lo indique. F4-M1 a F4-M6 estan en `main`.
 
 Referencia tecnica del camino de streaming (invariantes, contrato de mensajes, commit, rebalanceo, metricas y
 runbook): [ReactorGuard_Fase2_Streaming.md](ReactorGuard_Fase2_Streaming.md).

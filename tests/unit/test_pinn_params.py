@@ -16,13 +16,16 @@ import yaml
 
 from ml.training.pinn_params import (
     DEFAULT_PARAMS_PATH,
+    SAFETY_RULE_MODES,
     PinnGridParams,
     PinnParams,
     PinnPhysicsParams,
+    PinnSafetyParams,
     PinnTrainParams,
     load_pinn_grid_params,
     load_pinn_params,
     load_pinn_physics_params,
+    load_pinn_safety_params,
     load_pinn_train_params,
 )
 from tests.support.sim_frames import REPO_ROOT, pinn_train_section
@@ -429,6 +432,122 @@ class TestGridParams:
     def test_other_views_ignore_the_grid_keys(self, tmp_path: Path) -> None:
         """prepare_sim, train and physics_check read the same section unaffected."""
         path = _write(tmp_path / "p.yaml", {"pinn": _grid_section()})
+        assert load_pinn_params(path).test_runs_per_scenario == 1
+        assert load_pinn_train_params(path).hidden == 16
+        assert load_pinn_physics_params(path).num_threads == 1
+
+
+# ----------------------------------------------------------------------
+# Stage evaluate (F4-M6): load_pinn_safety_params
+# ----------------------------------------------------------------------
+
+
+def _safety_section(**overrides: Any) -> dict[str, Any]:
+    """Return a valid pinn: section for safety_check with relative paths."""
+    section = _physics_section(
+        safety_tau_percentile=99.9,
+        safety_min_val_recall=0.999,
+        safety_max_val_fpr=0.05,
+        safety_score_weight=0.5,
+        safety_rule_mode="voted",
+        safety_metrics_path="metrics/pinn_safety_metrics.json",
+    )
+    section.update(overrides)
+    return section
+
+
+def _load_safety(tmp_path: Path, **overrides: Any) -> PinnSafetyParams:
+    path = _write(tmp_path / "p.yaml", {"pinn": _safety_section(**overrides)})
+    return load_pinn_safety_params(path)
+
+
+class TestSafetyParams:
+    """The keys of safety_check resolve and fail naming the key."""
+
+    def test_typed_values(self, tmp_path: Path) -> None:
+        """Paths are Path, numbers float and the thread count int."""
+        assert _load_safety(tmp_path, safety_tau_percentile=100, safety_max_val_fpr=0) == (
+            PinnSafetyParams(
+                data_dir=Path("data/processed/sim_pinn"),
+                model_dir=Path("models/pinn/candidate"),
+                num_threads=1,
+                safety_tau_percentile=100.0,
+                safety_min_val_recall=0.999,
+                safety_max_val_fpr=0.0,
+                safety_score_weight=0.5,
+                safety_rule_mode="voted",
+                safety_metrics_path=Path("metrics/pinn_safety_metrics.json"),
+            )
+        )
+
+    def test_modes(self, tmp_path: Path) -> None:
+        """Both modes are accepted."""
+        assert SAFETY_RULE_MODES == ("voted", "per_channel")
+        assert _load_safety(tmp_path, safety_rule_mode="per_channel").safety_rule_mode == (
+            "per_channel"
+        )
+
+    def test_repository_values(self) -> None:
+        """The versioned params.yaml carries the values decided in F4-M6."""
+        assert load_pinn_safety_params(REPO_ROOT / "params.yaml") == PinnSafetyParams(
+            data_dir=Path("data/processed/sim_pinn"),
+            model_dir=Path("models/pinn/candidate"),
+            num_threads=4,
+            safety_tau_percentile=99.9,
+            safety_min_val_recall=0.999,
+            safety_max_val_fpr=0.05,
+            safety_score_weight=0.5,
+            safety_rule_mode="voted",
+            safety_metrics_path=Path("metrics/pinn_safety_metrics.json"),
+        )
+
+    def test_fixture_section_resolves(self, tmp_path: Path) -> None:
+        """tests/support carries the safety keys too."""
+        path = _write(tmp_path / "p.yaml", {"pinn": pinn_train_section(tmp_path)})
+        assert load_pinn_safety_params(path).safety_rule_mode == "voted"
+
+    @pytest.mark.parametrize("key", sorted(PinnSafetyParams.__dataclass_fields__))
+    def test_missing_key_names_the_key(self, tmp_path: Path, key: str) -> None:
+        """Every field is required."""
+        section = _safety_section()
+        del section[key]
+        path = _write(tmp_path / "p.yaml", {"pinn": section})
+        with pytest.raises(KeyError, match=f"'pinn.{key}'"):
+            load_pinn_safety_params(path)
+
+    @pytest.mark.parametrize(
+        ("key", "value", "message"),
+        [
+            ("safety_tau_percentile", 0, r"in \(0, 100\]"),
+            ("safety_tau_percentile", 100.5, r"in \(0, 100\]"),
+            ("safety_min_val_recall", 0.0, r"in \(0, 1\]"),
+            ("safety_min_val_recall", 1.01, r"in \(0, 1\]"),
+            ("safety_max_val_fpr", -0.01, r"in \[0, 1\]"),
+            ("safety_max_val_fpr", 1.5, r"in \[0, 1\]"),
+            ("safety_score_weight", 0.0, r"in \(0, 1\)"),
+            ("safety_score_weight", 1.0, r"in \(0, 1\)"),
+            ("safety_score_weight", "half", "number"),
+            ("safety_rule_mode", "majority", "one of"),
+            ("safety_metrics_path", "", "non-empty path"),
+            ("num_threads", 0, "positive integer"),
+        ],
+    )
+    def test_out_of_range_values(self, tmp_path: Path, key: str, value: Any, message: str) -> None:
+        """Each invalid value is rejected naming the key."""
+        with pytest.raises(ValueError, match=f"'pinn.{key}'.*{message}"):
+            _load_safety(tmp_path, **{key: value})
+
+    @pytest.mark.parametrize(
+        "value", ["models/pinn/candidate/safety.json", "data/processed/sim_pinn/safety.json"]
+    )
+    def test_metrics_cannot_nest(self, tmp_path: Path, value: str) -> None:
+        """The metrics file lives outside the model and the data outs."""
+        with pytest.raises(ValueError, match="no pueden anidarse"):
+            _load_safety(tmp_path, safety_metrics_path=value)
+
+    def test_other_views_ignore_the_safety_keys(self, tmp_path: Path) -> None:
+        """prepare_sim, train and physics_check read the same section unaffected."""
+        path = _write(tmp_path / "p.yaml", {"pinn": _safety_section()})
         assert load_pinn_params(path).test_runs_per_scenario == 1
         assert load_pinn_train_params(path).hidden == 16
         assert load_pinn_physics_params(path).num_threads == 1

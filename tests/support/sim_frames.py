@@ -618,7 +618,8 @@ def pinn_train_section(work_dir: Path, **overrides: Any) -> dict[str, Any]:
     """Return a pinn: section for a tiny training under work_dir (well under 10 s).
 
     Lleva las claves de prepare_sim, las del stage train, la de physics_check
-    (F4-M4) y las de la rejilla de lambdas (F4-M5, rejilla 2x2), con una red de 16
+    (F4-M4), las de la rejilla de lambdas (F4-M5, rejilla 2x2) y las de
+    safety_check (F4-M6), con una red de 16
     neuronas, pocas epocas y el store de MLflow bajo work_dir.
 
     Args:
@@ -659,6 +660,12 @@ def pinn_train_section(work_dir: Path, **overrides: Any) -> dict[str, Any]:
         "grid_min_val_satisfaction": 0.99,
         "grid_seed_repeats": 2,
         "grid_metrics_path": str(work_dir / "metrics" / "pinn_grid.json"),
+        "safety_tau_percentile": 99.9,
+        "safety_min_val_recall": 0.999,
+        "safety_max_val_fpr": 0.05,
+        "safety_score_weight": 0.5,
+        "safety_rule_mode": "voted",
+        "safety_metrics_path": str(work_dir / "metrics" / "pinn_safety_metrics.json"),
     }
     section.update(overrides)
     return section
@@ -682,3 +689,115 @@ def write_pinn_train_params(work_dir: Path, **overrides: Any) -> Path:
     path = work_dir / "params.yaml"
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
     return path
+
+
+# ----------------------------------------------------------------------
+# F4-M6: particiones con escenarios de fallo y etiquetas (stage evaluate, safety_check)
+# ----------------------------------------------------------------------
+
+SAFETY_LABEL_COLUMNS: tuple[str, ...] = ("severity", "fault_level", "episode_ids")
+"""Etiquetas por instante de prepare_sim que lee safety_check."""
+
+
+def with_safety_labels(frame: pd.DataFrame) -> pd.DataFrame:
+    """Return a copy of a pinn_run_frame / pinn_partitions frame with empty fault labels.
+
+    Anade `severity`, `fault_level` y `episode_ids` (dtype `string`, todo nulo):
+    los instantes etiquetados de `pinn_partitions` quedan sin severidad, de modo
+    que no son ni normales ni CRITICAL.
+    """
+    out = frame.copy()
+    for column in SAFETY_LABEL_COLUMNS:
+        out[column] = pd.array([None] * len(out), dtype="string")
+    return out
+
+
+def fault_run_frame(
+    base: pd.DataFrame,
+    run_id: str,
+    scenario: ScenarioKind,
+    steps: Sequence[int],
+    level: str,
+    shift: dict[str, float] | None = None,
+    frozen_tag: str | None = None,
+) -> pd.DataFrame:
+    """Return a labelled fault run derived from one labelled-free run of a partition.
+
+    Los instantes `steps` se etiquetan con el escenario, su severidad estatica, el
+    nivel y un unico episodio `<run_id>:<escenario>:ep0`. La medicion se manipula:
+    `shift` suma un desvio por tag y `frozen_tag` congela ese sensor en su valor del
+    instante anterior al primero de `steps`. El resto del run queda sin etiqueta.
+
+    Args:
+        base: Frame de un run con las etiquetas de `with_safety_labels`.
+        run_id: Identificador del run nuevo.
+        scenario: Escenario de fallo.
+        steps: Instantes etiquetados (consecutivos, sin el primero del run).
+        level: Nivel de magnitud (`low`, `medium`, `high`).
+        shift: Tag -> desvio sumado a su valor medido en `steps`.
+        frozen_tag: Sensor congelado en `steps`.
+
+    Returns:
+        The fault run frame.
+    """
+    out = base.copy().reset_index(drop=True)
+    rows = np.asarray(list(steps), dtype=np.int64)
+    out["run_id"] = run_id
+    out["scenario"] = scenario.value
+    labelled = np.zeros(len(out), dtype=np.bool_)
+    labelled[rows] = True
+    out["labelled"] = labelled
+    severity = None if scenario.severity is None else scenario.severity.value
+    episode = f"{run_id}:{scenario.value}:ep0"
+    out["severity"] = pd.array([severity if flag else None for flag in labelled], dtype="string")
+    out["fault_level"] = pd.array([level if flag else None for flag in labelled], dtype="string")
+    out["episode_ids"] = pd.array([episode if flag else None for flag in labelled], dtype="string")
+    for tag, delta in (shift or {}).items():
+        out.loc[rows, f"value:{tag}"] = out.loc[rows, f"value:{tag}"] + delta
+    if frozen_tag is not None:
+        column = f"value:{frozen_tag}"
+        out.loc[rows, column] = float(out.loc[int(rows[0]) - 1, column])
+    if "trainable_pair" in out.columns:
+        trainable = np.zeros(len(out), dtype=np.bool_)
+        trainable[:-1] = ~labelled[:-1] & ~labelled[1:]
+        out["trainable_pair"] = trainable
+    return out
+
+
+def pinn_safety_partitions(n_steps: int = 24, seed: int = 0) -> dict[str, pd.DataFrame]:
+    """Return pinn_partitions with fault labels and, in val and test, three fault runs.
+
+    Cada particion de val y test recibe, derivados de su primer run: un bloqueado
+    (CRITICAL, `ROD-POS-01` congelado en los instantes 8-13), una excursion
+    (CRITICAL, +8 C en termopares de nucleo y de pierna caliente en 10-17) y un sesgo
+    (HIGH, +3 puntos en `PWR-TH-01` en 5-9). Train queda como en `pinn_partitions`
+    (con las columnas de etiqueta vacias).
+
+    Args:
+        n_steps: Instantes por run.
+        seed: Semilla del ruido de medida.
+
+    Returns:
+        Split -> wide frame (runs concatenated in order).
+    """
+    frames = {split: with_safety_labels(frame) for split, frame in
+              pinn_partitions(n_steps=n_steps, seed=seed).items()}
+    hot = {tag: 8.0 for tag in
+           ("TC-CORE-01", "TC-CORE-02", "TC-CORE-03", "TC-CORE-04", "TC-HL-1", "TC-HL-2")}
+    index = 100
+    for split in ("val", "test"):
+        frame = frames[split]
+        base = frame[frame["run_id"] == frame["run_id"].iloc[0]]
+        base = base.assign(labelled=False)
+        runs = [frame]
+        for scenario, steps, level, shift, frozen in (
+            (ScenarioKind.STUCK, range(8, 14), "high", None, "ROD-POS-01"),
+            (ScenarioKind.CORE_TEMP_EXCURSION, range(10, 18), "medium", hot, None),
+            (ScenarioKind.BIAS, range(5, 10), "low", {"PWR-TH-01": 3.0}, None),
+        ):
+            index += 1
+            runs.append(fault_run_frame(
+                base, f"sim_run_{index:03d}", scenario, steps, level, shift, frozen
+            ))
+        frames[split] = pd.concat(runs, ignore_index=True)
+    return frames

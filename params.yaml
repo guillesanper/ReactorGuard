@@ -444,6 +444,23 @@ pinn:
   # hilos. Fuera de data_dir y de model_dir (outs distintos de DVC).
   physics_metrics_path: metrics/pinn_physics_metrics.json
 
+  # --- Stage evaluate: safety_check (F4-M6) ---
+  # Recall CRITICAL (D4-10/11, criterio 2) de la fusion 0,5 s_pinn + 0,5 r con override
+  # de reglas. Residuo medicion - prediccion por sensor, dividido por su desviacion en
+  # los normales de val y agregado con el maximo; s_pinn = min(1, residuo / tau) con tau
+  # en el percentil safety_tau_percentile de los normales de val. Reglas sobre la
+  # MEDICION: las 7 de physics_constraints y la de senal congelada, en el modo
+  # safety_rule_mode (voted o per_channel; el otro se mide). Umbral en val: el mas alto
+  # con recall >= safety_min_val_recall si sus falsos positivos en normales no pasan de
+  # safety_max_val_fpr; si no cabe, el mas bajo dentro del tope (no factible). Test una
+  # sola vez. Lee data_dir, model_dir y num_threads (como physics_check).
+  safety_tau_percentile: 99.9
+  safety_min_val_recall: 0.999
+  safety_max_val_fpr: 0.05
+  safety_score_weight: 0.5
+  safety_rule_mode: voted
+  safety_metrics_path: metrics/pinn_safety_metrics.json
+
   # --- Rejilla de lambdas (F4-M5, fuera de DVC) ---
   # python ml/training/grid_search.py entrena una red por combinacion
   # grid_lambda_energy x grid_lambda_mass con el resto de claves del stage train,
