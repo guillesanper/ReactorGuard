@@ -85,7 +85,7 @@ jobs:
       # Las excepciones van en linea (#tfsec:ignore) junto a su justificacion.
       # ---------------------------------------------------------------------------
       - name: Run tfsec
-        uses: aquasecurity/tfsec-action@v1.0.0
+        uses: aquasecurity/tfsec-action@v1.0.3
         with:
           working_directory: ${{ env.TF_WORKING_DIR }}
           soft_fail: false
