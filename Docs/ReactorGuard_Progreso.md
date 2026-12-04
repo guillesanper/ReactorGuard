@@ -1,6 +1,6 @@
 # ReactorGuard — Registro de Progreso
 **Nuclear Reactor Anomaly Detection Platform**
-*Actualizado: 2026-12-03 — Fase 2 verificada contra el commit `d35f802`; **Fase 3 cerrada en local** (F3-M7: `Verify-Phase3.ps1 -FromScratch` con los 4 criterios CUMPLIDOS); F3-M1 a F3-M7 commiteados (rama `feat/stage-simulate`, `afa5e85`); **Fase 4: plan aprobado; F4-M1 (stage `prepare_sim`), F4-M2 (modelo y perdidas fisicas) y F4-M3 (loop, MLflow y stage `train`) hechos** (en `main`, 2026-11-24); **F4-M4 a F4-M7 hechos** (en `main`, 2026-11-30; criterio 2 FALLADO en el contenedor, 99,83 %, aceptado como limite); **F4-M8 hecho** (2026-12-03: `Verify-Phase4.ps1` y referencia de la fase; veredicto pendiente de las mediciones de Windows)*
+*Actualizado: 2026-12-03 — Fase 2 verificada contra el commit `d35f802`; **Fase 3 cerrada en local** (F3-M7: `Verify-Phase3.ps1 -FromScratch` con los 4 criterios CUMPLIDOS); F3-M1 a F3-M7 commiteados (rama `feat/stage-simulate`, `afa5e85`); **Fase 4: plan aprobado; F4-M1 (stage `prepare_sim`), F4-M2 (modelo y perdidas fisicas) y F4-M3 (loop, MLflow y stage `train`) hechos** (en `main`, 2026-11-24); **F4-M4 a F4-M7 hechos** (en `main`, 2026-11-30; criterio 2 FALLADO en el contenedor, 99,83 %, aceptado como limite); **F4-M8 hecho** (2026-12-03: `Verify-Phase4.ps1` y referencia de la fase; veredicto pendiente de las mediciones de Windows); **Fase 5: plan aprobado (F5-M0, 2026-12-04)***
 
 Este documento distingue tres cosas que antes se confundian: **codigo escrito**, **verificado en local**
 y **criterio medido en el entorno real**. Una tarea puede estar completada como codigo y aun asi no
@@ -16,7 +16,7 @@ tener su criterio de exito medido.
 | 2 | Data Pipeline + Sensor Validator | 3–4 | **Codigo completo y verificado en local**; criterios 2 y 4 CUMPLIDOS, 1 y 3 NO MEDIDOS hasta medir en el cluster |
 | 3 | Simulation Layer (OpenMC + PyDy) | 5 | **Cerrada en local (F3-M7)**: los 4 criterios CUMPLIDOS con `Verify-Phase3.ps1 -FromScratch` (salida 0): 8/8 tipos y 144/144 modos, conservacion 100 % y matriz esperada, 1.377.000 lecturas con verdad-terreno (168.958 con fallo, opcion B de D11), stage `simulate` reproducible bit a bit. F3-M8 (OpenMC) opcional y pendiente. Referencia en `ReactorGuard_Fase3_Simulacion.md`; plan en `ReactorGuard_Fase3_Plan.md` |
 | 4 | ML Core – PINN Training | 6–7 | **Codigo completo (F4-M1 a F4-M8); veredicto pendiente de Windows**: criterio 1 CUMPLIDO en el contenedor (100 %); criterio 2 FALLADO ACEPTADO (99,83 %, M6-4); criterios 3 (latencia `local-cpu`), 4 (MLflow) y repro pendientes de generar en Windows las metricas, el manifiesto de la rejilla y `dvc.lock`. `Verify-Phase4.ps1` decide (salida 0 = cerrada). Referencia en `ReactorGuard_Fase4_PINN.md`; plan en `ReactorGuard_Fase4_Plan.md` |
-| 5 | Uncertainty – BNN + Conformal Prediction | 8 | No iniciada |
+| 5 | Uncertainty – BNN + Conformal Prediction | 8 | **Plan aprobado (F5-M0, 2026-12-04)**: D5-1 a D5-14 en `ReactorGuard_Fase5_Plan.md` (Bayes by Backprop heteroscedastico, conformal normalizado por sensor, fusion 0,35/0,35/0,30 fija, recall de la fusion completa en lugar de "score > 0,8", K = 32 con banco de ruido fijo, criterios de calidad estrictos). Codigo sin empezar |
 | 6 | API + K8s Serving | 9–10 | No iniciada (solo andamiaje, 2 de 4 endpoints devuelven 501) |
 | 7 | CI/CD + Security Gates | 11 | Solo esqueleto (`ci.yaml`, `terraform.yaml`, `dependabot.yml`) |
 | 8 | Observability Stack | 12 | No iniciada; `observability/` solo contiene el dashboard `data-pipeline` (T4.6, adelantado desde Fase 2) |
@@ -552,7 +552,18 @@ ademas espera la tupla del LSTM retirado. No se toca en Fase 4 (D4-16).
 ---
 
 ## Fase 5 — Uncertainty: BNN + Conformal Prediction
-**Semana 8** · No iniciada
+**Semana 8** · Plan aprobado (F5-M0)
+
+**F5-M0 (apertura, 2026-12-04, contenedor Linux sobre `5df9044`)**: plan en
+[ReactorGuard_Fase5_Plan.md](ReactorGuard_Fase5_Plan.md). Linea base: ruff limpio, mypy con los 2 errores conocidos,
+3393 passed / 111 skipped / 99,66 % (pytest 596 s, puerta 633 s). Latencia del camino actual (PINN + reglas + fusion,
+4 hilos, N = 10.000) p99 27,08 ms, 0 discrepancias; quedan ~23 ms. K pasadas en un lote cuestan < 3 ms de p99 hasta
+K = 100. Sonda MC-dropout del PINN: cobertura conformal en normales de test 94,95 % (minimo por sensor 94,09 %),
+Pearson anchura-error 0,18 en normales, ECE crudo 0,360: con los criterios estrictos aprobados (D5-4 a D5-6) hace
+falta el BNN heteroscedastico. Decisiones del usuario: recall de la fusion completa con la regla FALLADO ACEPTADO de la
+Fase 4; pesos fijos; Bayes by Backprop propio; K = 32 con banco fijo; `predictor.py` fuera (Fase 6); no se espera a
+Windows (F5-M8 exige la Fase 4 cerrada); ficheros nuevos, deps de la Fase 4 estrechadas en F5-M1, `mapie>=1.4,<2`
+solo como referencia.
 
 | ID | Tarea | Estado |
 |----|-------|--------|
@@ -651,8 +662,9 @@ Lo que impide dar por cerrada la Fase 2 en el cluster y que **no** se resuelve e
    `metrics/pinn_latency.json` y `metrics/pinn_explain.json`; (e) `Verify-Phase2.ps1 -SkipCluster` (= 2),
    `Verify-Phase3.ps1` (= 0) y `Verify-Phase4.ps1 -FromScratch` (salida 0 esperada con el criterio 2 FALLADO
    ACEPTADO), anotando su duracion con y sin `-FromScratch`. F4-M1 a F4-M8 estan en `main`.
-5. **Fase 5** (BNN y fusion completa): la primera sesion redacta el plan de la fase (como F4-M0); notas de arranque en
-   la seccion 8 de [ReactorGuard_Fase4_PINN.md](ReactorGuard_Fase4_PINN.md).
+5. **Fase 5** (BNN y fusion completa): plan aprobado en F5-M0; siguiente hito **F5-M1** (parametros `bnn:`, layout y
+   estrechar las deps `ml/models` de `train` y `evaluate`, idealmente antes de generar en Windows el `dvc.lock` de la
+   Fase 4). Ver [ReactorGuard_Fase5_Plan.md](ReactorGuard_Fase5_Plan.md).
 
 Referencia tecnica del camino de streaming (invariantes, contrato de mensajes, commit, rebalanceo, metricas y
 runbook): [ReactorGuard_Fase2_Streaming.md](ReactorGuard_Fase2_Streaming.md).
