@@ -33,8 +33,9 @@ dependencies = [
     # Data Versioning
     "dvc[gcs]>=3.49.0",
 
-    # Conformal Prediction (uncertainty quantification)
-    "mapie>=0.8.0",
+    # Conformal Prediction (uncertainty quantification). Solo como referencia en un test
+    # del conformal propio de ml/ (F5-M1, D5-3); la API 0.x (MapieRegressor) ya no existe.
+    "mapie>=1.4,<2",
 
     # Explainability
     "shap>=0.45.0",
@@ -150,6 +151,10 @@ markers = [
 # tests propios, no andamiaje: dejarlo fuera del alcance seria medir el gate
 # contra menos codigo del que la fase realmente entrega.
 source = ["data", "ml/features", "ml/models", "ml/training", "ml/validation"]
+# Fase 5 (F5-M1): los modulos nuevos (ml/training/bnn_params.py y, en los hitos
+# siguientes, ml/models/{bnn,conformal,fusion_full}.py, ml/training/train_bnn.py y
+# ml/validation/{calibration_check,uncertainty_safety}.py) quedan dentro de este
+# alcance sin cambios; su >= 95 % por modulo se mide en el cierre de cada hito.
 # ml/validation entro en F4-M4 con physics_check.py (stage evaluate, tests propios).
 # ml/models entro en F4-M2 (red, estado fisico y perdidas, tests propios).
 # ml/training entro en F4-M1 con pinn_params.py, sim_dataset.py y prepare_sim.py

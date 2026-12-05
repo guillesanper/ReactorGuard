@@ -508,6 +508,62 @@ pinn:
   latency_metrics_path: metrics/pinn_latency.json
 
 # -----------------------------------------------------------------------------
+# BNN de la Fase 5  (ml/training/bnn_params.py)
+# -----------------------------------------------------------------------------
+# Seccion propia (D5-12): no se anaden claves a pinn:, que cambiarian las vistas de
+# la Fase 4. Las particiones de prepare_sim y el checkpoint del que sale el z-score
+# (D5-2) se leen de pinn.data_dir y pinn.model_dir: aqui no se repiten.
+bnn:
+  # --- Stage train_bnn (F5-M1; el stage llega en F5-M2) ---
+  # Aleatoriedad (convencion 3 del plan): inicializacion, barajado, ruido de las
+  # capas y banco fijo de Monte Carlo salen de Generators sembrados desde seed. Hilos
+  # intra-op fijos.
+  seed: 42
+  num_threads: 4
+
+  # Red (D5-1): Bayes by Backprop de campo medio con reparametrizacion local,
+  # 27 + 4 entradas (contexto D4-2, fijado por el contrato del checkpoint) ->
+  # n_hidden capas de hidden -> mu y sigma por sensor (salida heteroscedastica).
+  # 128 x 2 (unos 27k pesos) y no 256 x 3 como la PINN: con 15.105 pares de train el
+  # KL / N de unos 140k pesos dominaria el ELBO (riesgo de la seccion 11 del plan).
+  hidden: 128
+  n_hidden: 2
+
+  # Prior N(0, prior_sigma^2) por peso; posterior con sigma = softplus(rho), rho
+  # inicial posterior_rho_init (softplus(-5) ~ 0,0067). La sigma aleatoria de la
+  # salida no baja de sigma_floor (unidades del z-score).
+  prior_sigma: 1.0
+  posterior_rho_init: -5.0
+  sigma_floor: 1.0e-3
+
+  # ELBO = NLL gaussiana + kl_weight KL / N_train; el peso sube linealmente de 0 a
+  # kl_weight en kl_warmup_epochs epocas (0 = entero desde la primera).
+  kl_weight: 1.0
+  kl_warmup_epochs: 10
+
+  # Adam sin weight_decay (el prior ya regulariza). La parada temprana vigila el ELBO
+  # de val y solo cuenta epocas terminado el calentamiento.
+  learning_rate: 1.0e-3
+  batch_size: 256
+  max_epochs: 200
+  early_stopping_patience: 15
+
+  # K pasadas en un lote (K, 31) con un banco de ruido fijo (D5-10): la predictiva es
+  # funcion determinista de la entrada. Tambien se usa en el ELBO de val.
+  mc_samples: 32
+
+  # Split conformal normalizado por sensor (D5-3): intervalos de cobertura 1 - alpha.
+  alpha: 0.05
+
+  # Salidas del stage train_bnn (out de DVC y metricas versionadas), sin reloj ni rutas.
+  model_dir: models/bnn/candidate
+  train_metrics_path: metrics/bnn_train_metrics.json
+
+  # MLflow (D4-14): el mismo store que la PINN, experimento propio.
+  mlflow_tracking_uri: sqlite:///mlruns/mlflow.db
+  mlflow_experiment: reactorguard-bnn
+
+# -----------------------------------------------------------------------------
 # Serving / inference parameters  (ml/serving/)
 # -----------------------------------------------------------------------------
 serving:

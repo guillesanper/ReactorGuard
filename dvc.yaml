@@ -246,8 +246,11 @@ stages:
       - ml/training/checkpoint.py
       - ml/training/pinn_params.py
       - ml/training/sim_dataset.py
-      # Red, estado fisico y perdidas (F4-M2).
-      - ml/models
+      # Red, estado fisico y perdidas (F4-M2). Solo los modulos que importa (F5-M1,
+      # D5-12): un modulo nuevo de ml/models (Fase 5) no invalida este stage.
+      - ml/models/pinn.py
+      - ml/models/physics_state.py
+      - ml/models/physics_loss.py
       # Importa catalogo, planta, tabla del agua, reglas (dominio de la tabla) y
       # loaders de parametros.
       - data/simulation
@@ -312,7 +315,13 @@ stages:
       - ml/training/pinn_params.py
       - ml/training/sim_dataset.py
       # Red y estado fisico que importa el checkpoint (F4-M2); reglas y fusion (F4-M6).
-      - ml/models
+      # Solo los modulos que importa (F5-M1, D5-12): physics_loss.py llega por
+      # pinn_data.py; los modulos nuevos de ml/models (Fase 5) no invalidan el stage.
+      - ml/models/pinn.py
+      - ml/models/physics_state.py
+      - ml/models/physics_loss.py
+      - ml/models/rules.py
+      - ml/models/fusion.py
       # Reglas, catalogo, planta, tabla del agua y loaders de parametros.
       - data/simulation
       - configs/sim_sensors.yaml

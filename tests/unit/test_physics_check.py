@@ -53,6 +53,7 @@ from ml.validation.physics_check import (
     summarize,
     torch_threads,
 )
+from tests.support.import_graph import repo_imports
 from tests.support.sim_frames import (
     CONFIGS,
     REPO_ROOT,
@@ -467,7 +468,12 @@ class TestRepository:
             "ml/training/pinn_data.py",
             "ml/training/pinn_params.py",
             "ml/training/sim_dataset.py",
-            "ml/models",
+            # F5-M1 (D5-12): solo los modulos de ml/models que importa el stage.
+            "ml/models/pinn.py",
+            "ml/models/physics_state.py",
+            "ml/models/physics_loss.py",
+            "ml/models/rules.py",
+            "ml/models/fusion.py",
             "data/simulation",
             "configs/sim_sensors.yaml",
             "configs/plant_parameters.yaml",
@@ -476,3 +482,17 @@ class TestRepository:
             params.data_dir.as_posix(),
         }
         assert set(stage["deps"]) == expected
+
+    def test_ml_models_deps_are_exactly_the_imported_modules(self) -> None:
+        """F5-M1 (D5-12): one dep per ml/models file the stage reaches by import."""
+        stage = _stage("evaluate")
+        reached = repo_imports(
+            REPO_ROOT, ["ml/validation/physics_check.py", "ml/validation/safety_check.py"]
+        )
+        imported = {
+            path
+            for path in reached
+            if path.startswith("ml/models/") and not path.endswith("__init__.py")
+        }
+        declared = {dep for dep in stage["deps"] if dep.startswith("ml/models")}
+        assert declared == imported

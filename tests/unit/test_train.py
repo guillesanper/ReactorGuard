@@ -44,6 +44,7 @@ from ml.training.train import (
     mlflow_store_dir,
     run_training,
 )
+from tests.support.import_graph import repo_imports
 from tests.support.sim_frames import (
     REPO_ROOT,
     pinn_partitions,
@@ -673,11 +674,28 @@ class TestRepository:
             "ml/training/checkpoint.py",
             "ml/training/pinn_params.py",
             "ml/training/sim_dataset.py",
-            "ml/models",
+            "ml/models/pinn.py",
+            "ml/models/physics_state.py",
+            "ml/models/physics_loss.py",
             "data/simulation",
             params.data_dir.as_posix(),
         }
         assert imported <= set(stage["deps"])
+        # F5-M1 (D5-12): el directorio entero no es dep; los modulos nuevos de
+        # ml/models (Fase 5) no invalidan el stage.
+        assert "ml/models" not in stage["deps"]
+
+    def test_ml_models_deps_are_exactly_the_imported_modules(self) -> None:
+        """F5-M1 (D5-12): one dep per ml/models file the stage reaches by import."""
+        stage = _stage("train")
+        reached = repo_imports(REPO_ROOT, ["ml/training/train.py"])
+        imported = {
+            path
+            for path in reached
+            if path.startswith("ml/models/") and not path.endswith("__init__.py")
+        }
+        declared = {dep for dep in stage["deps"] if dep.startswith("ml/models")}
+        assert declared == imported
 
     def test_models_and_mlflow_store_are_ignored(self) -> None:
         """models/ (out of DVC) and mlruns/ (MLflow) never reach git."""
