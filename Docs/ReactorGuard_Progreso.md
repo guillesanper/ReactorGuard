@@ -1,6 +1,6 @@
 # ReactorGuard — Registro de Progreso
 **Nuclear Reactor Anomaly Detection Platform**
-*Actualizado: 2026-12-05 — Fase 2 verificada contra el commit `d35f802`; **Fase 3 cerrada en local** (F3-M7: `Verify-Phase3.ps1 -FromScratch` con los 4 criterios CUMPLIDOS); F3-M1 a F3-M7 commiteados (rama `feat/stage-simulate`, `afa5e85`); **Fase 4: plan aprobado; F4-M1 (stage `prepare_sim`), F4-M2 (modelo y perdidas fisicas) y F4-M3 (loop, MLflow y stage `train`) hechos** (en `main`, 2026-11-24); **F4-M4 a F4-M7 hechos** (en `main`, 2026-11-30; criterio 2 FALLADO en el contenedor, 99,83 %, aceptado como limite); **F4-M8 hecho** (2026-12-03: `Verify-Phase4.ps1` y referencia de la fase; veredicto pendiente de las mediciones de Windows); **Fase 5: plan aprobado (F5-M0, 2026-12-04); F5-M1 hecho (2026-12-05: seccion `bnn:`, deps `ml/models` de `train` y `evaluate` estrechadas, `mapie>=1.4,<2`)***
+*Actualizado: 2026-12-05 — Fase 2 verificada contra el commit `d35f802`; **Fase 3 cerrada en local** (F3-M7: `Verify-Phase3.ps1 -FromScratch` con los 4 criterios CUMPLIDOS); F3-M1 a F3-M7 commiteados (rama `feat/stage-simulate`, `afa5e85`); **Fase 4: plan aprobado; F4-M1 (stage `prepare_sim`), F4-M2 (modelo y perdidas fisicas) y F4-M3 (loop, MLflow y stage `train`) hechos** (en `main`, 2026-11-24); **F4-M4 a F4-M7 hechos** (en `main`, 2026-11-30; criterio 2 FALLADO en el contenedor, 99,83 %, aceptado como limite); **F4-M8 hecho** (2026-12-03: `Verify-Phase4.ps1` y referencia de la fase; veredicto pendiente de las mediciones de Windows); **Fase 5: plan aprobado (F5-M0, 2026-12-04); F5-M1 hecho (2026-12-05: seccion `bnn:`, deps `ml/models` de `train` y `evaluate` estrechadas, `mapie>=1.4,<2`); F5-M2 hecho (2026-12-06: BNN, `train_bnn.py` y stage `train_bnn`; senales tempranas de que D5-4 y D5-6 no se alcanzan, pendientes de decision)***
 
 Este documento distingue tres cosas que antes se confundian: **codigo escrito**, **verificado en local**
 y **criterio medido en el entorno real**. Una tarea puede estar completada como codigo y aun asi no
@@ -16,7 +16,7 @@ tener su criterio de exito medido.
 | 2 | Data Pipeline + Sensor Validator | 3–4 | **Codigo completo y verificado en local**; criterios 2 y 4 CUMPLIDOS, 1 y 3 NO MEDIDOS hasta medir en el cluster |
 | 3 | Simulation Layer (OpenMC + PyDy) | 5 | **Cerrada en local (F3-M7)**: los 4 criterios CUMPLIDOS con `Verify-Phase3.ps1 -FromScratch` (salida 0): 8/8 tipos y 144/144 modos, conservacion 100 % y matriz esperada, 1.377.000 lecturas con verdad-terreno (168.958 con fallo, opcion B de D11), stage `simulate` reproducible bit a bit. F3-M8 (OpenMC) opcional y pendiente. Referencia en `ReactorGuard_Fase3_Simulacion.md`; plan en `ReactorGuard_Fase3_Plan.md` |
 | 4 | ML Core – PINN Training | 6–7 | **Codigo completo (F4-M1 a F4-M8); veredicto pendiente de Windows**: criterio 1 CUMPLIDO en el contenedor (100 %); criterio 2 FALLADO ACEPTADO (99,83 %, M6-4); criterios 3 (latencia `local-cpu`), 4 (MLflow) y repro pendientes de generar en Windows las metricas, el manifiesto de la rejilla y `dvc.lock`. `Verify-Phase4.ps1` decide (salida 0 = cerrada). Referencia en `ReactorGuard_Fase4_PINN.md`; plan en `ReactorGuard_Fase4_Plan.md` |
-| 5 | Uncertainty – BNN + Conformal Prediction | 8 | **Plan aprobado (F5-M0, 2026-12-04)**: D5-1 a D5-14 en `ReactorGuard_Fase5_Plan.md` (Bayes by Backprop heteroscedastico, conformal normalizado por sensor, fusion 0,35/0,35/0,30 fija, recall de la fusion completa en lugar de "score > 0,8", K = 32 con banco de ruido fijo, criterios de calidad estrictos). **F5-M1 hecho** (parametros `bnn:` y deps de DVC); BNN sin empezar |
+| 5 | Uncertainty – BNN + Conformal Prediction | 8 | **Plan aprobado (F5-M0, 2026-12-04)**: D5-1 a D5-14 en `ReactorGuard_Fase5_Plan.md` (Bayes by Backprop heteroscedastico, conformal normalizado por sensor, fusion 0,35/0,35/0,30 fija, recall de la fusion completa en lugar de "score > 0,8", K = 32 con banco de ruido fijo, criterios de calidad estrictos). **F5-M1 hecho** (parametros `bnn:` y deps de DVC); **F5-M2 hecho** (BNN y stage `train_bnn`); conformal sin empezar |
 | 6 | API + K8s Serving | 9–10 | No iniciada (solo andamiaje, 2 de 4 endpoints devuelven 501) |
 | 7 | CI/CD + Security Gates | 11 | Solo esqueleto (`ci.yaml`, `terraform.yaml`, `dependabot.yml`) |
 | 8 | Observability Stack | 12 | No iniciada; `observability/` solo contiene el dashboard `data-pipeline` (T4.6, adelantado desde Fase 2) |
@@ -552,7 +552,7 @@ ademas espera la tupla del LSTM retirado. No se toca en Fase 4 (D4-16).
 ---
 
 ## Fase 5 — Uncertainty: BNN + Conformal Prediction
-**Semana 8** · Plan aprobado (F5-M0) · F5-M1 hecho
+**Semana 8** · Plan aprobado (F5-M0) · F5-M1 y F5-M2 hechos
 
 **F5-M0 (apertura, 2026-12-04, contenedor Linux sobre `5df9044`)**: plan en
 [ReactorGuard_Fase5_Plan.md](ReactorGuard_Fase5_Plan.md). Linea base: ruff limpio, mypy con los 2 errores conocidos,
@@ -589,9 +589,45 @@ solo como referencia.
   `train.py`); la linea base se reproduce con numpy 2.4.6, mlflow 3.15.2 y pyarrow 24.0.0. El store `mlruns/` del
   contenedor anterior (23 runs) se perdio.
 
+**F5-M2 (BNN, T8.1, 2026-12-06, contenedor Linux sobre `7285ce9`)**:
+- `ml/models/bnn.py`: `BayesLinear` (campo medio, sigma = softplus(rho), prior N(0, prior_sigma^2), reparametrizacion
+  local, KL cerrado comprobado contra `torch.distributions`), `BayesianMLP` 31 -> 128 x 2 (Tanh, decision del usuario)
+  -> (mu, sigma_floor + softplus) por sensor, `elbo_terms` (NLL sumada sobre sensores por par + kl_scale KL / N_train),
+  banco fijo de ruido (un tensor (K, ancho) por capa, guardado en el checkpoint) y predictiva de K pasadas en un lote,
+  resumida por los momentos de la mezcla (aleatoria + epistemica).
+- `ml/training/train_bnn.py`: z-score y orden de sensores del checkpoint de la PINN (D5-2; el test lo comprueba con un
+  z-score desplazado), Adam, calentamiento lineal del KL, parada temprana por el ELBO de val con el peso objetivo y el
+  banco de K = 32, cuatro Generators derivados de `bnn.seed`, `deterministic_torch` e hilos de la PINN reutilizados;
+  checkpoint con contrato propio (tensores y primitivos, sha256 de la PINN), ficha y metricas sin reloj ni rutas;
+  MLflow en `reactorguard-bnn`. Linea base en el JSON (decision del usuario): gaussiana del residuo de la PINN con
+  sigma por sensor ajustada en train y evaluada en val.
+- `ml/training/bnn_params.py`: vista `BnnPinnInputs` (decision del usuario): lee solo `pinn.data_dir` y `pinn.model_dir`
+  con los helpers de `pinn_params.py`; `check_outs_apart` impide anidar las salidas con lo que lee.
+- `dvc.yaml`: stage `train_bnn` (params `bnn.*` salvo la URI, las 2 claves de `pinn:`, `simulation.sensors_path` y
+  `simulation.plant_parameters_path`; deps `ml/models` = exactamente lo que importa, con guarda por imports; los stages
+  de la Fase 4 no cambian).
+- Tests: 63 nuevos (`test_bnn.py` 29, `test_train_bnn.py` 34; entrenamientos < 1 s); cobertura 100 % en `bnn.py`,
+  `train_bnn.py` y `bnn_params.py`.
+- Regeneracion: `dvc repro train` en 2 min (34 runs; 15.105 / 8.071 / 7.645 pares) reproduce el PINN `dcbb3a3c...`;
+  `evaluate`: fisica 13.491/13.491, recall 1.810/1.813, falsos positivos 5,49 %, tau 11,36, umbral 0,1357.
+- Mediciones (contenedor, 4 hilos): `train_bnn` 62 s; 111 epocas (mejor 95, parada temprana), 0,49 s/epoca con 4 hilos
+  y 0,99 s con 1; `model.pt` y JSON identicos byte a byte entre ejecuciones y con 1 o 4 hilos. NLL de val por par
+  4,336 (predictiva de momentos; mezcla 4,068) frente a 4,870 de la gaussiana de la PINN (-0,53); MSE de val igual
+  (0,2892 frente a 0,2891); sigma media 0,434 (aleatoria 0,431, epistemica 0,049); KL / N = 6,15. Predictiva con
+  K = 32 por instante: p99 0,46 ms (4 hilos), 0,33 ms (1 hilo). Lote frente a instante: diferencia maxima 3,6e-7
+  (no bit a bit, por BLAS; la concordancia de decisiones se mide en F5-M5/M7).
+- Senales tempranas en VAL (test sin tocar): D5-5 en camino (ECE de regresion sin recalibrar 0,017; peor sensor 0,071).
+  **D5-6 no alcanzable**: Pearson anchura-error 0,21 en normales, y 0,19 seria el techo aunque sigma fuera exacta (la
+  anchura apenas varia: CV mediano 7 %; el ruido simulado es casi homoscedastico). **D5-4 en riesgo**: calibrando en
+  una mitad de los runs de val y midiendo en la otra, minimo por sensor 92,6 % / 94,1 % (7 y 14 sensores < 95 %); y
+  aun con intercambiabilidad perfecta, cada sensor queda >= 95 % con probabilidad 0,52 (los 27 a la vez: 2e-8). Se
+  vuelve al usuario (no se relaja nada).
+- Puerta: ruff limpio, mypy con los 2 errores conocidos, 3539 passed / 110 skipped / 99,68 % (pytest 356 s, puerta
+  361 s). `dvc.lock` y las metricas regeneradas en el contenedor no se commitean.
+
 | ID | Tarea | Estado |
 |----|-------|--------|
-| T8.1 | `ml/models/bnn.py` | Pendiente |
+| T8.1 | `ml/models/bnn.py` | Hecho (F5-M2: BNN, `train_bnn.py`, stage `train_bnn`) |
 | T8.2 | `ml/models/uncertainty.py` (MAPIE, method='plus', alpha=0.05) | Pendiente |
 | T8.3 | `calibrate_threshold` | Pendiente |
 | T8.4 | `ml/validation/calibration_check.py` | Pendiente |
@@ -687,8 +723,9 @@ Lo que impide dar por cerrada la Fase 2 en el cluster y que **no** se resuelve e
    `Verify-Phase3.ps1` (= 0) y `Verify-Phase4.ps1 -FromScratch` (salida 0 esperada con el criterio 2 FALLADO
    ACEPTADO), anotando su duracion con y sin `-FromScratch`. F4-M1 a F4-M8 estan en `main`.
 5. **Fase 5** (BNN y fusion completa): plan aprobado en F5-M0; F5-M1 hecho (seccion `bnn:` y deps `ml/models` de
-   `train` y `evaluate` estrechadas: el `dvc.lock` de la Fase 4 ya puede generarse en Windows); siguiente hito
-   **F5-M2** (BNN, `train_bnn.py` y stage `train_bnn`). Ver [ReactorGuard_Fase5_Plan.md](ReactorGuard_Fase5_Plan.md).
+   `train` y `evaluate` estrechadas: el `dvc.lock` de la Fase 4 ya puede generarse en Windows); F5-M2 hecho (BNN y
+   stage `train_bnn`); siguiente hito **F5-M3** (conformal), tras decidir el usuario sobre D5-4 y D5-6 (senales de
+   F5-M2). Ver [ReactorGuard_Fase5_Plan.md](ReactorGuard_Fase5_Plan.md).
 
 Referencia tecnica del camino de streaming (invariantes, contrato de mensajes, commit, rebalanceo, metricas y
 runbook): [ReactorGuard_Fase2_Streaming.md](ReactorGuard_Fase2_Streaming.md).

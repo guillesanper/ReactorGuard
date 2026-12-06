@@ -514,7 +514,7 @@ pinn:
 # la Fase 4. Las particiones de prepare_sim y el checkpoint del que sale el z-score
 # (D5-2) se leen de pinn.data_dir y pinn.model_dir: aqui no se repiten.
 bnn:
-  # --- Stage train_bnn (F5-M1; el stage llega en F5-M2) ---
+  # --- Stage train_bnn (F5-M1; el stage, en F5-M2) ---
   # Aleatoriedad (convencion 3 del plan): inicializacion, barajado, ruido de las
   # capas y banco fijo de Monte Carlo salen de Generators sembrados desde seed. Hilos
   # intra-op fijos.

@@ -349,3 +349,64 @@ stages:
           cache: false
       - metrics/pinn_safety_metrics.json:
           cache: false
+
+  train_bnn:
+    # F5-M2 (T8.1, D5-1/D5-2/D5-10): BNN de Bayes by Backprop (campo medio,
+    # reparametrizacion local, salida heteroscedastica) sobre los mismos pares sin
+    # etiqueta que la PINN, con el z-score y el orden de sensores del checkpoint de la
+    # PINN (por eso models/pinn/candidate es dep). Parada temprana por el ELBO de val con
+    # el banco fijo de K muestras, que viaja en el checkpoint. Escribe model.pt y
+    # model_card.json (sin reloj ni rutas) y registra cada epoca en MLflow
+    # (reactorguard-bnn): bnn.mlflow_tracking_uri es la unica clave de bnn: que lee y no
+    # declara (D4-14). De pinn: solo lee data_dir y model_dir (BnnPinnInputs).
+    cmd: python ml/training/train_bnn.py
+    deps:
+      - ml/training/train_bnn.py
+      - ml/training/bnn_params.py
+      # Generators, hilos y MLflow de la PINN (se importan, no se copian).
+      - ml/training/train.py
+      - ml/training/pinn_data.py
+      - ml/training/checkpoint.py
+      - ml/training/pinn_params.py
+      - ml/training/sim_dataset.py
+      # Solo los modulos de ml/models que importa (D5-12): la BNN, la PINN que carga el
+      # checkpoint y el estado fisico de build_pairs.
+      - ml/models/bnn.py
+      - ml/models/pinn.py
+      - ml/models/physics_state.py
+      - ml/models/physics_loss.py
+      # Catalogo (orden y roles del contexto), planta y loaders de parametros.
+      - data/simulation
+      - configs/sim_sensors.yaml
+      - configs/plant_parameters.yaml
+      - data/processed/sim_pinn
+      - models/pinn/candidate
+    params:
+      - bnn.seed
+      - bnn.num_threads
+      - bnn.hidden
+      - bnn.n_hidden
+      - bnn.prior_sigma
+      - bnn.posterior_rho_init
+      - bnn.sigma_floor
+      - bnn.kl_weight
+      - bnn.kl_warmup_epochs
+      - bnn.learning_rate
+      - bnn.batch_size
+      - bnn.max_epochs
+      - bnn.early_stopping_patience
+      - bnn.mc_samples
+      - bnn.alpha
+      - bnn.model_dir
+      - bnn.train_metrics_path
+      - bnn.mlflow_experiment
+      - pinn.data_dir
+      - pinn.model_dir
+      # De donde LEE el catalogo y las escalas de planta.
+      - simulation.sensors_path
+      - simulation.plant_parameters_path
+    outs:
+      - models/bnn/candidate
+    metrics:
+      - metrics/bnn_train_metrics.json:
+          cache: false

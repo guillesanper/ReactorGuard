@@ -18,6 +18,10 @@ exactamente las claves que lee:
   peso del KL y su calentamiento, Adam, lote, epocas, parada temprana por el ELBO
   de val (D5-2), muestras de Monte Carlo del banco fijo (D5-10), alpha del conformal
   (D5-3), salidas y MLflow del stage `train_bnn`.
+- `BnnPinnInputs` (F5-M2): las dos claves de `pinn:` que lee `train_bnn`
+  (`pinn.data_dir` y `pinn.model_dir`), resueltas con los helpers de
+  `pinn_params.py` (mismos mensajes `pinn.<clave>`), sin las demas claves de las
+  vistas de la Fase 4: el stage declara exactamente esas dos.
 
 Los hitos siguientes anaden su propia vista (conformal, fusion completa, latencia).
 """
@@ -30,6 +34,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from ml.training import pinn_params
 
 DEFAULT_PARAMS_PATH = Path("params.yaml")
 _SECTION = "bnn"
@@ -258,3 +264,65 @@ def load_bnn_train_params(params_path: str | Path = DEFAULT_PARAMS_PATH) -> BnnT
         mlflow_tracking_uri=uri,
         mlflow_experiment=_text(section, "mlflow_experiment"),
     )
+
+
+# ----------------------------------------------------------------------
+# Stage train_bnn (F5-M2): claves de pinn: que lee
+# ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BnnPinnInputs:
+    """Claves de la seccion pinn: que lee el stage train_bnn (D5-2).
+
+    Attributes:
+        data_dir: Particiones de `prepare_sim` (`pinn.data_dir`).
+        model_dir: Checkpoint de la PINN del que sale el z-score (`pinn.model_dir`).
+    """
+
+    data_dir: Path
+    model_dir: Path
+
+
+def load_bnn_pinn_inputs(params_path: str | Path = DEFAULT_PARAMS_PATH) -> BnnPinnInputs:
+    """Load and validate pinn.data_dir and pinn.model_dir, and nothing else of pinn:.
+
+    Args:
+        params_path: Path to the params file.
+
+    Returns:
+        The BnnPinnInputs.
+
+    Raises:
+        FileNotFoundError: If params_path does not exist.
+        KeyError: If the pinn: section or one of the two keys is missing.
+        TypeError: If the section is not a mapping.
+        ValueError: If a path is empty or one lies inside the other.
+    """
+    section = pinn_params._read_section(params_path)
+    data_dir = pinn_params._path(section, "data_dir")
+    model_dir = pinn_params._path(section, "model_dir")
+    pinn_params._check_not_nested({"data_dir": data_dir, "model_dir": model_dir})
+    return BnnPinnInputs(data_dir=data_dir, model_dir=model_dir)
+
+
+def check_outs_apart(train: BnnTrainParams, inputs: BnnPinnInputs) -> None:
+    """Raise if an out of train_bnn nests with what it reads (DVC outs cannot nest).
+
+    Args:
+        train: Seccion bnn: del stage.
+        inputs: Claves de pinn: que lee.
+
+    Raises:
+        ValueError: If bnn.model_dir or bnn.train_metrics_path lies inside (or
+            contains) pinn.data_dir or pinn.model_dir.
+    """
+    outs = {"bnn.model_dir": train.model_dir, "bnn.train_metrics_path": train.train_metrics_path}
+    reads = {"pinn.data_dir": inputs.data_dir, "pinn.model_dir": inputs.model_dir}
+    for out_name, out in outs.items():
+        for read_name, read in reads.items():
+            if out.is_relative_to(read) or read.is_relative_to(out):
+                raise ValueError(
+                    f"params.yaml: '{out_name}' ({out.as_posix()}) and '{read_name}' "
+                    f"({read.as_posix()}) nest. Son rutas distintas de DVC y no pueden anidarse."
+                )
