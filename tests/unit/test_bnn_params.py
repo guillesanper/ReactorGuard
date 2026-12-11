@@ -16,7 +16,11 @@ import yaml
 from ml.training.bnn_params import (
     DEFAULT_PARAMS_PATH,
     MLFLOW_URI_SCHEME,
+    BnnCalibrationParams,
+    BnnPinnInputs,
     BnnTrainParams,
+    check_calibration_apart,
+    load_bnn_calibration_params,
     load_bnn_train_params,
 )
 from ml.training.pinn_params import load_pinn_train_params
@@ -252,4 +256,90 @@ class TestRepositoryParams:
         document = yaml.safe_load((REPO_ROOT / "params.yaml").read_text(encoding="utf-8"))
         assert "data_dir" not in document["bnn"]
         assert "pinn_model_dir" not in document["bnn"]
-        assert set(document["bnn"]) == set(BnnTrainParams.__dataclass_fields__)
+        # F5-M4: la seccion es la union de las vistas de los stages que la leen.
+        assert set(document["bnn"]) == set(BnnTrainParams.__dataclass_fields__) | set(
+            BnnCalibrationParams.__dataclass_fields__
+        )
+
+
+# ----------------------------------------------------------------------
+# Vista de calibration_check (F5-M4)
+# ----------------------------------------------------------------------
+
+
+def _calibration_section(**overrides: Any) -> dict[str, Any]:
+    """Return a bnn: section with the calibration key added and some keys replaced."""
+    section = _train_section(calibration_metrics_path="metrics/bnn_calibration_metrics.json")
+    section.update(overrides)
+    return section
+
+
+def _load_calibration(tmp_path: Path, **overrides: Any) -> BnnCalibrationParams:
+    """Load the calibration view of a bnn: section with some keys replaced."""
+    path = _write(tmp_path / "p.yaml", {"bnn": _calibration_section(**overrides)})
+    return load_bnn_calibration_params(path)
+
+
+class TestCalibrationParams:
+    """The keys of bnn: that calibration_check reads (stage evaluate_bnn)."""
+
+    def test_typed_values(self, tmp_path: Path) -> None:
+        assert _load_calibration(tmp_path) == BnnCalibrationParams(
+            num_threads=2,
+            alpha=0.1,
+            model_dir=Path("models/bnn/candidate"),
+            calibration_metrics_path=Path("metrics/bnn_calibration_metrics.json"),
+        )
+
+    def test_reads_only_its_keys(self, tmp_path: Path) -> None:
+        """The training keys may be absent: the view does not read them."""
+        section = {
+            "num_threads": 1,
+            "alpha": 0.05,
+            "model_dir": "m",
+            "calibration_metrics_path": "c.json",
+        }
+        params = load_bnn_calibration_params(_write(tmp_path / "p.yaml", {"bnn": section}))
+        assert params.alpha == pytest.approx(0.05)
+
+    @pytest.mark.parametrize(
+        "key", ["num_threads", "alpha", "model_dir", "calibration_metrics_path"]
+    )
+    def test_missing_key_names_the_key(self, tmp_path: Path, key: str) -> None:
+        section = _calibration_section()
+        del section[key]
+        with pytest.raises(KeyError, match=f"bnn.{key}"):
+            load_bnn_calibration_params(_write(tmp_path / "p.yaml", {"bnn": section}))
+
+    @pytest.mark.parametrize(("key", "value"), [("num_threads", 0), ("alpha", 0.0), ("alpha", 1.0)])
+    def test_out_of_range(self, tmp_path: Path, key: str, value: Any) -> None:
+        with pytest.raises(ValueError, match=key):
+            _load_calibration(tmp_path, **{key: value})
+
+    def test_metrics_cannot_live_inside_the_model_dir(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="lies inside"):
+            _load_calibration(tmp_path, calibration_metrics_path="models/bnn/candidate/c.json")
+
+    @pytest.mark.parametrize("read", ["data_dir", "model_dir"])
+    def test_metrics_cannot_nest_with_what_it_reads(self, read: str) -> None:
+        params = BnnCalibrationParams(
+            num_threads=1,
+            alpha=0.05,
+            model_dir=Path("models/bnn/candidate"),
+            calibration_metrics_path=Path("shared/c.json"),
+        )
+        paths = {"data_dir": Path("data/sim"), "model_dir": Path("models/pinn")}
+        paths[read] = Path("shared")
+        with pytest.raises(ValueError, match=f"pinn.{read}"):
+            check_calibration_apart(params, BnnPinnInputs(**paths))
+
+    def test_apart_paths_pass(self) -> None:
+        params = BnnCalibrationParams(
+            num_threads=1,
+            alpha=0.05,
+            model_dir=Path("models/bnn/candidate"),
+            calibration_metrics_path=Path("metrics/c.json"),
+        )
+        check_calibration_apart(
+            params, BnnPinnInputs(data_dir=Path("data/sim"), model_dir=Path("models/pinn"))
+        )

@@ -326,3 +326,77 @@ def check_outs_apart(train: BnnTrainParams, inputs: BnnPinnInputs) -> None:
                     f"params.yaml: '{out_name}' ({out.as_posix()}) and '{read_name}' "
                     f"({read.as_posix()}) nest. Son rutas distintas de DVC y no pueden anidarse."
                 )
+
+
+# ----------------------------------------------------------------------
+# Stage evaluate_bnn: calibration_check (F5-M4)
+# ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BnnCalibrationParams:
+    """Claves de la seccion bnn: que lee calibration_check (stage evaluate_bnn, F5-M4).
+
+    Attributes:
+        num_threads: Hilos intra-op de torch para la predictiva.
+        alpha: Nivel del split conformal (D5-3).
+        model_dir: Checkpoint de la BNN (out de train_bnn).
+        calibration_metrics_path: JSON de los criterios 1 a 3 (D5-4 a D5-6).
+    """
+
+    num_threads: int
+    alpha: float
+    model_dir: Path
+    calibration_metrics_path: Path
+
+
+def load_bnn_calibration_params(
+    params_path: str | Path = DEFAULT_PARAMS_PATH,
+) -> BnnCalibrationParams:
+    """Load and validate the keys of the bnn: section that calibration_check reads.
+
+    Args:
+        params_path: Path to the params file.
+
+    Returns:
+        A fully resolved BnnCalibrationParams.
+
+    Raises:
+        FileNotFoundError: If params_path does not exist.
+        KeyError: If the bnn: section or a required key is missing.
+        TypeError: If the section is not a mapping.
+        ValueError: If a value is out of range or the metrics file would live
+            inside the model directory.
+    """
+    section = _read_section(params_path)
+    model_dir = _path(section, "model_dir")
+    metrics_path = _path(section, "calibration_metrics_path")
+    _check_not_nested({"model_dir": model_dir, "calibration_metrics_path": metrics_path})
+    return BnnCalibrationParams(
+        num_threads=_integer(section, "num_threads", minimum=1),
+        alpha=_open_unit(section, "alpha"),
+        model_dir=model_dir,
+        calibration_metrics_path=metrics_path,
+    )
+
+
+def check_calibration_apart(params: BnnCalibrationParams, inputs: BnnPinnInputs) -> None:
+    """Raise if the calibration metrics nest with what evaluate_bnn reads.
+
+    Args:
+        params: Seccion bnn: de calibration_check.
+        inputs: Claves de pinn: que lee.
+
+    Raises:
+        ValueError: If bnn.calibration_metrics_path lies inside (or contains)
+            pinn.data_dir or pinn.model_dir.
+    """
+    out = params.calibration_metrics_path
+    reads = {"pinn.data_dir": inputs.data_dir, "pinn.model_dir": inputs.model_dir}
+    for read_name, read in reads.items():
+        if out.is_relative_to(read) or read.is_relative_to(out):
+            raise ValueError(
+                f"params.yaml: 'bnn.calibration_metrics_path' ({out.as_posix()}) and "
+                f"'{read_name}' ({read.as_posix()}) nest. Son rutas distintas de DVC y no "
+                "pueden anidarse."
+            )

@@ -410,3 +410,51 @@ stages:
     metrics:
       - metrics/bnn_train_metrics.json:
           cache: false
+
+  evaluate_bnn:
+    # F5-M4 (T8.4, D5-4/D5-5/D5-6): calibration_check calibra en los normales de val
+    # (con prediccion) el conformal normalizado por sensor, la escala del residuo de la
+    # PINN y el umbral de anchura, y evalua test una sola vez: cobertura agregada
+    # (criterio 1), ECE de regresion sin recalibrar (criterio 2) y Pearson
+    # anchura-error en escala del residuo sobre todas las lecturas con prediccion
+    # (criterio 3), con sus informativas. Comprueba que la BNN viene de esta PINN (sha256).
+    # JSON sin reloj ni rutas. uncertainty_safety (F5-M5) se anade a este stage.
+    cmd: python ml/validation/calibration_check.py
+    deps:
+      - ml/validation/calibration_check.py
+      # Entradas x(t-1) + contexto, primer instante de cada run y prediccion de la PINN.
+      - ml/validation/physics_check.py
+      # Carga de la BNN y de la PINN, z-score, contexto y loaders de parametros.
+      - ml/training/train_bnn.py
+      - ml/training/bnn_params.py
+      - ml/training/train.py
+      - ml/training/pinn_data.py
+      - ml/training/checkpoint.py
+      - ml/training/pinn_params.py
+      - ml/training/sim_dataset.py
+      # Solo los modulos de ml/models que importa (D5-12): BNN, conformal, escala del
+      # residuo (fusion.py) y la PINN con su estado fisico.
+      - ml/models/bnn.py
+      - ml/models/conformal.py
+      - ml/models/fusion.py
+      - ml/models/pinn.py
+      - ml/models/physics_state.py
+      - ml/models/physics_loss.py
+      # Catalogo (orden y roles del contexto) y loaders de parametros.
+      - data/simulation
+      - configs/sim_sensors.yaml
+      - models/pinn/candidate
+      - models/bnn/candidate
+      - data/processed/sim_pinn
+    params:
+      - bnn.num_threads
+      - bnn.alpha
+      - bnn.model_dir
+      - bnn.calibration_metrics_path
+      - pinn.data_dir
+      - pinn.model_dir
+      # De donde LEE el catalogo.
+      - simulation.sensors_path
+    metrics:
+      - metrics/bnn_calibration_metrics.json:
+          cache: false

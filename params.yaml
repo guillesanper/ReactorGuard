@@ -559,6 +559,11 @@ bnn:
   model_dir: models/bnn/candidate
   train_metrics_path: metrics/bnn_train_metrics.json
 
+  # --- Stage evaluate_bnn (F5-M4): calibration_check ---
+  # Criterios 1 a 3 (D5-4 a D5-6) sobre test, con el conformal y las escalas
+  # calibrados en los normales de val. Lee tambien num_threads, alpha y model_dir.
+  calibration_metrics_path: metrics/bnn_calibration_metrics.json
+
   # MLflow (D4-14): el mismo store que la PINN, experimento propio.
   mlflow_tracking_uri: sqlite:///mlruns/mlflow.db
   mlflow_experiment: reactorguard-bnn
